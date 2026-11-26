@@ -1,0 +1,21 @@
+# Onerilen kurulum:  conda env create -f environment.yml
+# Sonra:             conda activate na-screening
+#
+# GROMACS ve Vina-GPU bu ortama dahil degildir; onlari kendi
+# donaniminiza gore ayrica kurun (README > Kurulum).
+name: na-screening
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - matplotlib
+  - mdanalysis>=2.6
+  - rdkit
+  - openbabel          # pdbqt_to_pdb_batch.py "obabel" komutunu cagirir
+  - prolif
+  - plip
+  - pip
+  - pip:
+      - meeko>=0.5

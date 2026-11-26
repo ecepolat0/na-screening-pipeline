@@ -1,0 +1,12 @@
+# pip ile kurulabilen bagimliliklar.
+# rdkit, openbabel, gromacs, plip ve prolif icin conda onerilir:
+#   environment.yml dosyasina bakin.
+
+numpy>=1.24
+pandas>=2.0
+matplotlib>=3.7
+MDAnalysis>=2.6
+rdkit>=2023.9
+meeko>=0.5          # 01_library_prep/batch_sdf_to_pdbqt.py (rigid_macrocycles >=0.4.0)
+prolif>=2.0         # 06_md_analysis/
+plip>=2.3           # 04_interaction_filter/reference_fingerprint.py
