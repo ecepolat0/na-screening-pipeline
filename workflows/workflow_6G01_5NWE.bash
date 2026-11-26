@@ -1,127 +1,135 @@
 #!/usr/bin/env bash
 # #############################################################################
 #
-#   6G01 (EEW) / 5NWE (G39) KRISTAL KOMPLEKSLERI  -  ADIM ADIM CALISTIRMA LISTESI
+#   6G01 (EEW) / 5NWE (G39) CRYSTAL COMPLEXES  -  STEP-BY-STEP RUN LIST
 #
-#   BU DOSYAYI BASTAN SONA CALISTIRMA.
-#   Her [x.y] blogunu sirayla kopyalayip terminale yapistir, ciktiya bak,
-#   KONTROL satirini gec, sonra bir sonraki bloga gec.
+#   DO NOT RUN THIS FILE FROM START TO FINISH.
+#   Copy each [x.y] block in order and paste it into the terminal, look at the
+#   output, go through the CHECK line, then move on to the next block.
 #
-#   ONCEKI KOSUDAN FARKI NE:
-#     - LIGAND PROTONASYONU DUZELTILDI. Onceki kosuda H fosfonat oksijenine
-#       konmus, serbest amin NH2 birakilmisti. Dogrusu (pH 7.4):
-#         fosfonat / karboksilat  O-   ve   serbest amin  NH3+   (zwitteriyon)
-#       Net yuk IKISINDE DE 0 oldugu icin -nc 0 hatayi gostermedi.
-#       Artik protonasyon SMILES sablonundan ataniyor, kristal pozu korunuyor.
-#     - CEPTEKI KRISTAL SULARI KORUNUYOR. Ligandin 5 A icindeki sular normal
-#       TIP3P (SOL) olarak, LIG'den HEMEN SONRA ekleniyor:
-#         * LIG'den sonra geldikleri icin solvate'in sulariyla BITISIK olurlar
-#           (yoksa genion "SOL grubu surekli degil" hatasi verir)
-#         * genion'a sadece BULK sular verilir -> kristal su iyonla DEGISEMEZ
-#         * atom numaralari xw_range.txt'e yazilir (check ve analiz icin)
-#         * dengeleme boyunca KISITSIZ (POSRES_WATER tum sulara uygulanacagi
-#           icin kullanilmiyor); kristal pozdan basladiklari icin sorun olmaz
-#     - Yapisal Ca2+ pdb2gmx'e VERILMIYOR (sessizce dusurebiliyor), ayri
-#       molekul olarak ekleniyor.
-#     - Uretim SUNUCUDA. Mac'te md.tpr'a kadar gelinir.
+#   WHAT IS DIFFERENT FROM THE PREVIOUS RUN:
+#     - LIGAND PROTONATION FIXED. In the previous run the H had been placed on
+#       a phosphonate oxygen and the free amine was left as NH2. The correct
+#       state (pH 7.4) is:
+#         phosphonate / carboxylate  O-   and   free amine  NH3+   (zwitterion)
+#       Since the net charge is 0 in BOTH cases, -nc 0 did not reveal the error.
+#       Protonation is now assigned from a SMILES template, and the crystal pose
+#       is preserved.
+#     - THE CRYSTAL WATERS IN THE POCKET ARE PRESERVED. Waters within 5 A of the
+#       ligand are added as ordinary TIP3P (SOL), IMMEDIATELY AFTER LIG:
+#         * because they come after LIG they are ADJACENT to the solvate waters
+#           (otherwise genion fails with "SOL group is not continuous")
+#         * only the BULK waters are handed to genion -> a crystal water CANNOT
+#           be swapped for an ion
+#         * their atom numbers are written to xw_range.txt (for the check and
+#           for the analysis)
+#         * UNRESTRAINED throughout equilibration (POSRES_WATER is not used,
+#           since it would apply to all waters); this is not a problem because
+#           they start from the crystal pose
+#     - The structural Ca2+ is NOT HANDED to pdb2gmx (it can silently drop it);
+#       it is added as a separate molecule.
+#     - Production runs ON THE SERVER. On the Mac you get as far as md.tpr.
 #
-#   ONCE SU UCU:
-#     1) Mac terminali zsh ise once  bash  yaz ve Enter'a bas.
-#        (zsh '#' ile baslayan yorum satirlarini command sanip hata verir.)
-#     2) Her sistem icin AYRI proje klasoru, icinde:
-#          ./raw/   <- 6G01.pdb  (veya 5NWE.pdb)  RCSB "Legacy PDB Format"
+#   THREE THINGS FIRST:
+#     1) If the Mac terminal is zsh, first type  bash  and press Enter.
+#        (zsh treats comment lines starting with '#' as commands and errors out.)
+#     2) A SEPARATE project folder for each system, containing:
+#          ./raw/   <- 6G01.pdb  (or 5NWE.pdb)  RCSB "Legacy PDB Format"
 #          ./mdp/   <- em.mdp nvt.mdp npt.mdp npt-norest.mdp md.mdp
-#          ./tools/ <- bos olabilir, script'ler bloklar icinde olusturuluyor
-#     3) Conda ortamini ac:  conda activate <ortam-adin>
-#        (gmx, antechamber, parmchk2, tleap, sqm, rdkit, parmed ayni ortamda)
+#          ./tools/ <- may be empty, the scripts are created inside the blocks
+#     3) Activate the conda environment:  conda activate <your-env-name>
+#        (gmx, antechamber, parmchk2, tleap, sqm, rdkit, parmed in the same env)
 #
-#   HANGI SCRIPT NE ZAMAN CALISIYOR:
-#     [0.5] tools/split_xtal.py        <- protein / ligand / cep suyu / Ca ayirir
-#     [1.1] tools/protonate_lig.py     <- dogru protonasyon (ASIL DUZELTME)
-#     [1.3] tools/check_mol2.py        <- antechamber sonrasi H kontrolu
+#   WHICH SCRIPT RUNS WHEN:
+#     [0.5] tools/split_xtal.py        <- splits protein / ligand / pocket water / Ca
+#     [1.1] tools/protonate_lig.py     <- correct protonation (THE KEY FIX)
+#     [1.3] tools/check_mol2.py        <- H check after antechamber
 #     [2.1] tools/amber2gromacs.py     <- LIG.itp + LIG_atomtypes.itp + posre_LIG.itp
-#     [5.1] tools/build_system.py      <- complex.gro + topol.top duzenlemesi
-#     [5.2] tools/check_consistency.py <- .gro <-> topol.top sayim kontrolu
+#     [5.1] tools/build_system.py      <- complex.gro + topol.top editing
+#     [5.2] tools/check_consistency.py <- .gro <-> topol.top count check
 #
-#   NEREDE KALDIGINI SU DOSYALARDAN ANLARSIN:
-#     receptor_xtal.pdb var    -> [0.5] bitti
-#     lig_H.mol var            -> [1.1] bitti
-#     LIG.mol2 var             -> [1.2] bitti
-#     LIG.itp var              -> [2.1] bitti
-#     receptor_processed.gro   -> [4.1] bitti
-#     complex.gro, xw_range.txt -> [5.1] bitti
-#     solv.gro var             -> [6.2] bitti
-#     conf_ionized.gro var     -> [7.2] bitti
-#     index.ndx var            -> [8.1] bitti, input hazirligi TAMAM
-#     md.tpr var               -> [12.1] bitti, sunucuya tasinabilir
+#   THESE FILES TELL YOU WHERE YOU LEFT OFF:
+#     receptor_xtal.pdb exists -> [0.5] done
+#     lig_H.mol exists         -> [1.1] done
+#     LIG.mol2 exists          -> [1.2] done
+#     LIG.itp exists           -> [2.1] done
+#     receptor_processed.gro   -> [4.1] done
+#     complex.gro, xw_range.txt -> [5.1] done
+#     solv.gro exists          -> [6.2] done
+#     conf_ionized.gro exists  -> [7.2] done
+#     index.ndx exists         -> [8.1] done, input preparation COMPLETE
+#     md.tpr exists            -> [12.1] done, can be moved to the server
 #
 # #############################################################################
 
 
 # =============================================================================
-# BOLUM 0 - GIRDI HAZIRLIGI   (5 dakika)
+# SECTION 0 - INPUT PREPARATION   (5 minutes)
 # =============================================================================
 
 # ---------------------------------------------------------------- [0.1]
-# Sistemi sec. 6G01 icin:
+# Select the system. For 6G01:
 PDB=6G01; LIG=EEW
-# 5NWE icin yukaridaki satir yerine:
+# For 5NWE, instead of the line above:
 # PDB=5NWE; LIG=G39
 
 mkdir -p raw mdp tools
 ls -l raw/ mdp/
 
-#   KONTROL: raw/ icinde $PDB.pdb, mdp/ icinde 5 mdp dosyasi olmali.
-#   Terminali kapatip acarsan BU BLOGU TEKRAR yapistir (PDB ve LIG degiskenleri).
+#   CHECK: raw/ must contain $PDB.pdb and mdp/ must contain 5 mdp files.
+#   If you close and reopen the terminal, paste THIS BLOCK AGAIN (the PDB and
+#   LIG variables).
 
 # ---------------------------------------------------------------- [0.2]
-# KONTROL: mdp dosyalari bu workflow'la uyumlu mu
+# CHECK: are the mdp files compatible with this workflow
 grep -H -E "^ *(define|tc[-_]grps|gen[-_]vel|continuation|nsteps|nstxout[-_]compressed|dt) " mdp/*.mdp
 
-#   OLMASI GEREKEN:
-#     nvt.mdp, npt.mdp        : define = -DPOSRES   (protein + LIG kisitli)
-#     npt-norest.mdp, md.mdp  : define satiri YOK
+#   WHAT IT SHOULD BE:
+#     nvt.mdp, npt.mdp        : define = -DPOSRES   (protein + LIG restrained)
+#     npt-norest.mdp, md.mdp  : NO define line
 #     nvt.mdp                 : gen_vel = yes, continuation = no
 #     npt, npt-norest, md     : gen_vel = no,  continuation = yes
-#     em haric hepsi          : tc-grps = Protein_LIG Water_and_ions
-#     md.mdp                  : nsteps / nstxout-compressed = 50000 frame
-#   Uymayan varsa SIMDI duzelt, sonra devam et.
+#     all except em           : tc-grps = Protein_LIG Water_and_ions
+#     md.mdp                  : nsteps / nstxout-compressed = 50000 frames
+#   If anything does not match, fix it NOW, then continue.
 
 # ---------------------------------------------------------------- [0.3]
-# KONTROL: araclar yerinde mi
+# CHECK: are the tools in place
 which gmx antechamber parmchk2 tleap sqm python
 python -c "import rdkit, parmed; print('rdkit', rdkit.__version__, '| parmed', parmed.__version__)"
-sysctl -n hw.ncpu        # Mac cekirdek sayisi -> [9.x] -ntomp icin
+sysctl -n hw.ncpu        # Mac core count -> for -ntomp in [9.x]
 
-#   Her satir bir yol yazdirmali. "not found" varsa conda ortami acik degil.
+#   Every line must print a path. If you see "not found", the conda environment
+#   is not active.
 
 # ---------------------------------------------------------------- [0.4]
-# Kristal yapinin icinde ne var, goz gezdir
-echo "--- residue isimleri (HETATM) ---"
+# Take a look at what is inside the crystal structure
+echo "--- residue names (HETATM) ---"
 grep '^HETATM' raw/$PDB.pdb | cut -c18-20 | sort | uniq -c | sort -rn
-echo "--- zincirler ---"
+echo "--- chains ---"
 grep '^ATOM' raw/$PDB.pdb | cut -c22 | sort | uniq -c
-echo "--- alternatif konformasyon (altloc) ---"
+echo "--- alternate conformation (altloc) ---"
 grep -E '^(ATOM|HETATM)' raw/$PDB.pdb | cut -c17 | sort | uniq -c
 
-#   BEKLENEN:
-#     6G01: EEW (2 kopya, zincir A ve B), CA (4), NAG/BMA/MAN, EDO, HOH
-#     5NWE: G39 (4 kopya, zincir A-D), CA (8), NAG/BMA/MAN/FUC, HOH
-#   Sadece ZINCIR A simule ediliyor. Glikanlar (NAG...) ve EDO atiliyor.
-#   altloc kolonunda A/B varsa sadece A tutulur.
+#   EXPECTED:
+#     6G01: EEW (2 copies, chains A and B), CA (4), NAG/BMA/MAN, EDO, HOH
+#     5NWE: G39 (4 copies, chains A-D), CA (8), NAG/BMA/MAN/FUC, HOH
+#   Only CHAIN A is simulated. The glycans (NAG...) and EDO are discarded.
+#   If the altloc column holds A/B, only A is kept.
 
 # ---------------------------------------------------------------- [0.5]
-# PYTHON: tools/split_xtal.py  (asagida olusturuluyor ve hemen calisiyor)
-#   girdi : raw/$PDB.pdb
-#   cikti : receptor_xtal.pdb  (zincir A proteini + cep sulari, zincir W)
-#           lig_xtal.pdb       (ligand agir atomlari, kristal pozu)
-#           ca_xtal.pdb        (zincir A'nin Ca2+ iyonlari)
-#   Son arguman (5.0): ligandin agir atomlarina bu mesafedeki (A) sular tutulur.
+# PYTHON: tools/split_xtal.py  (created below and run immediately)
+#   input  : raw/$PDB.pdb
+#   output : receptor_xtal.pdb  (chain A protein + pocket waters, chain W)
+#            lig_xtal.pdb       (ligand heavy atoms, crystal pose)
+#            ca_xtal.pdb        (the Ca2+ ions of chain A)
+#   Last argument (5.0): waters within this distance (A) of the ligand heavy
+#   atoms are kept.
 cat > tools/split_xtal.py << 'PYEOF'
 #!/usr/bin/env python3
-"""Kristal PDB -> protein zinciri + cep sulari / ligand / Ca2+
+"""Crystal PDB -> protein chain + pocket waters / ligand / Ca2+
 
-kullanim: split_xtal.py KRISTAL.pdb LIGAND_ADI ZINCIR SU_MESAFESI_A
+usage: split_xtal.py CRYSTAL.pdb LIGAND_NAME CHAIN WATER_DISTANCE_A
 """
 import sys
 import math
@@ -132,7 +140,7 @@ pdb, lig, chain, cut = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
 
 L = [l.rstrip("\n").ljust(80) + "\n" for l in open(pdb)
      if l.startswith(("ATOM", "HETATM"))]
-ok = lambda l: l[16] in " A"                     # altloc: sadece A
+ok = lambda l: l[16] in " A"                     # altloc: only A
 fix = lambda l: l[:16] + " " + l[17:]
 xyz = lambda l: (float(l[30:38]), float(l[38:46]), float(l[46:54]))
 elem = lambda l: (l[76:78].strip() or l[12:14].strip()).upper()
@@ -141,9 +149,9 @@ prot = [fix(l) for l in L if l.startswith("ATOM") and l[21] == chain and ok(l)]
 lig_l = [fix(l) for l in L if l[17:20].strip() == lig and l[21] == chain
          and ok(l) and elem(l) != "H"]
 if not prot:
-    sys.exit(f"DUR: zincir {chain} icin protein atomu yok.")
+    sys.exit(f"STOP: no protein atom for chain {chain}.")
 if not lig_l:
-    sys.exit(f"DUR: ligand {lig} zincir {chain}'de bulunamadi.")
+    sys.exit(f"STOP: ligand {lig} not found in chain {chain}.")
 rid = lig_l[0][22:27]
 lig_l = [l for l in lig_l if l[22:27] == rid]
 lc = [xyz(l) for l in lig_l]

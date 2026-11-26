@@ -1,4 +1,4 @@
-# --- Isletim sistemi ---
+# --- Operating system ---
 .DS_Store
 Thumbs.db
 
@@ -11,8 +11,8 @@ venv/
 env/
 .ipynb_checkpoints/
 
-# --- Buyuk / uretilmis bilimsel veri (repoya girmemeli) ---
-# Ligand kutuphaneleri ve donusum ciktilari
+# --- Large / generated scientific data (must not enter the repo) ---
+# Ligand libraries and conversion output
 *.sdf
 *.pdbqt
 *.mol2
@@ -20,13 +20,13 @@ pdbqt_output/
 batches/
 batch_*/
 
-# Docking ciktilari ve loglar
+# Docking output and logs
 results/
 *_output/
 run_logs/
 *.log
 
-# Yapi / trajektori dosyalari
+# Structure / trajectory files
 *.gro
 *.xtc
 *.trr
@@ -37,19 +37,19 @@ run_logs/
 *.itp
 *.ndx
 *.xvg
-# not: raw/ icindeki kristal yapilari paylasmak isterseniz
-#      bu iki satiri yoruma alin
+# note: if you want to share the crystal structures under raw/,
+#       comment these two lines out
 *.pdb
 !docs/**/*.pdb
 
-# MM-GBSA / PLIP ciktilari
+# MM-GBSA / PLIP output
 *.dat
 plip_out/
 *_plip_out/
 *.xml
 !.github/**/*.xml
 
-# Tablolar ve sekiller (ornek vermek isterseniz examples/ altina koyun)
+# Tables and figures (put anything you want to ship under examples/)
 *.csv
 !examples/*.csv
 *.png
