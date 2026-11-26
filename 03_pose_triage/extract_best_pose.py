@@ -2,24 +2,27 @@
 """
 extract_best_pose.py
 
-Top500 listesindeki her ligand icin 3 tekrar (replicate) arasindan en iyi
-(en negatif) affinity degerine sahip pose'u secer ve o pose'u iceren tek
-modelli bir PDBQT dosyasi olarak ayri bir klasore cikarir.
+For every ligand in the hit list, picks the pose with the best (most negative)
+affinity across the three replicates and writes it out to a separate directory
+as a single-model PDBQT file.
 
-VARSAYIMLAR - CONFIG bolumunu kendi dosya yapina gore guncelle:
-  1. --csv ile verdigin dosya ZATEN top500'e filtrelenmis olmali
-     (reconcile_triplicates.py ciktisi gibi) ve en az su sutunlari icermeli:
+ASSUMPTIONS - update the CONFIG section to match your own layout:
+  1. The file given with --csv must ALREADY be filtered to your hit list
+     (e.g. the output of reconcile_triplicates.py) and contain at least
+     these columns:
        ligand_id, affinity_rep1, affinity_rep2, affinity_rep3
-     Sutun isimleri farkliysa asagidaki REP_COLUMNS / LIGAND_ID_COLUMN'u guncelle.
-  2. Her tekrarin ham QuickVina2-GPU ciktisi soyle organize:
+     If your column names differ, update REP_COLUMNS / LIGAND_ID_COLUMN below.
+  2. The raw QuickVina2-GPU output of each replicate is organised as:
        <REP_DIR_TEMPLATE.format(rep=1)>/<ligand_id>_out.pdbqt
-     (orn. docking_results/rep1/LIG00001_out.pdbqt)
-     Kendi klasor yapin farkliysa REP_DIR_TEMPLATE ve PDBQT_FILENAME_TEMPLATE'i guncelle.
-  3. Her PDBQT dosyasinda en iyi pose MODEL 1'dir ve dosya affinity'e gore
-     siralanmis birden fazla MODEL bloğu icerir (Vina/QVGPU standart ciktisi).
+     (e.g. docking_results/rep1/LIG00001_out.pdbqt)
+     If your directory layout differs, update REP_DIR_TEMPLATE and
+     PDBQT_FILENAME_TEMPLATE.
+  3. In every PDBQT file the best pose is MODEL 1 and the file holds several
+     MODEL blocks sorted by affinity (the standard Vina/QVGPU output).
 
-Script sadece MODEL 1'i cikarir ve REMARK VINA RESULT satirindaki affinity'i
-CSV'deki degerle karsilastirip uyusmazlik varsa uyarir (kucuk bir sanity check).
+The script extracts MODEL 1 only, and compares the affinity on the
+REMARK VINA RESULT line against the value in the CSV, warning on any
+mismatch (a small sanity check).
 """
 
 import argparse
@@ -27,29 +30,32 @@ import csv
 import re
 from pathlib import Path
 
-# ------------------------- CONFIG (kendine gore duzenle) -------------------------
+# ===========================================================================
+# CONFIG -- edit for your own project
+# ===========================================================================
 REP_COLUMNS = {
     1: "affinity_rep1",
     2: "affinity_rep2",
     3: "affinity_rep3",
 }
 LIGAND_ID_COLUMN = "ligand_id"
-REP_DIR_TEMPLATE = "docking_results/rep{rep}"      # rep klasorlerinin yolu
-PDBQT_FILENAME_TEMPLATE = "{ligand_id}_out.pdbqt"  # rep klasoru icindeki dosya adi
-AFFINITY_TOLERANCE = 0.05  # kcal/mol, CSV vs PDBQT karsilastirma toleransi
-# -----------------------------------------------------------------------------
+REP_DIR_TEMPLATE = "docking_results/rep{rep}"      # path to the replicate directories
+PDBQT_FILENAME_TEMPLATE = "{ligand_id}_out.pdbqt"  # filename inside a replicate directory
+AFFINITY_TOLERANCE = 0.05  # kcal/mol, tolerance for the CSV vs PDBQT comparison
+# ===========================================================================
 
 
 def parse_model1_affinity(pdbqt_text: str):
-    """PDBQT icindeki ilk MODEL blogunun REMARK VINA RESULT affinity degerini dondurur."""
+    """Returns the REMARK VINA RESULT affinity of the first MODEL block in a PDBQT."""
     match = re.search(r"REMARK VINA RESULT:\s*(-?\d+\.?\d*)", pdbqt_text)
     return float(match.group(1)) if match else None
 
 
 def extract_model1(pdbqt_text: str) -> str:
     """
-    Sadece ilk MODEL...ENDMDL blogunu dondurur.
-    Dosyada MODEL/ENDMDL etiketi yoksa (tek pozlu dosya), tum icerigi oldugu gibi dondurur.
+    Returns the first MODEL...ENDMDL block only.
+    If the file carries no MODEL/ENDMDL tags (single-pose file), returns the
+    whole content unchanged.
     """
     if "MODEL" not in pdbqt_text:
         return pdbqt_text
@@ -59,7 +65,7 @@ def extract_model1(pdbqt_text: str) -> str:
     started = False
     for line in lines:
         if line.startswith("MODEL"):
-            if started:  # ikinci MODEL satirina ulastiysak dur
+            if started:  # stop once we reach the second MODEL line
                 break
             started = True
         out_lines.append(line)
@@ -70,16 +76,16 @@ def extract_model1(pdbqt_text: str) -> str:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Top500 ligandlari icin en iyi pose'u 3 tekrar arasindan secip cikarir."
+        description="Picks and extracts the best pose across three replicates for each hit ligand."
     )
-    parser.add_argument("--csv", required=True, help="Top500 ligandlarini iceren reconcile CSV dosyasi")
-    parser.add_argument("--out-dir", default="top500_best_pose_pdbqt", help="Cikti klasoru")
+    parser.add_argument("--csv", required=True, help="reconciled CSV holding the hit ligands")
+    parser.add_argument("--out-dir", default="top500_best_pose_pdbqt", help="output directory")
     parser.add_argument(
         "--manifest",
         default="top500_best_pose_manifest.csv",
-        help="Hangi ligand icin hangi rep/affinity secildigini kaydeden log dosyasi",
+        help="log file recording which replicate/affinity was chosen for each ligand",
     )
-    parser.add_argument("--dry-run", action="store_true", help="Dosya yazmadan sadece secimleri goster")
+    parser.add_argument("--dry-run", action="store_true", help="only show the choices, write no files")
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -93,7 +99,7 @@ def main():
         for row in reader:
             ligand_id = row[LIGAND_ID_COLUMN]
 
-            # 3 tekrar arasindan en iyi (en negatif) affinity'yi bul
+            # find the best (most negative) affinity across the three replicates
             rep_affinities = {}
             for rep, col in REP_COLUMNS.items():
                 val = row.get(col, "")
@@ -101,7 +107,7 @@ def main():
                     rep_affinities[rep] = float(val)
 
             if not rep_affinities:
-                print(f"[UYARI] {ligand_id}: hicbir rep icin affinity bulunamadi, atlaniyor")
+                print(f"[WARNING] {ligand_id}: no affinity found for any replicate, skipping")
                 n_missing += 1
                 continue
 
@@ -113,7 +119,7 @@ def main():
             )
 
             if not pdbqt_path.exists():
-                print(f"[EKSIK] {ligand_id}: {pdbqt_path} bulunamadi")
+                print(f"[MISSING] {ligand_id}: {pdbqt_path} not found")
                 n_missing += 1
                 continue
 
@@ -122,7 +128,7 @@ def main():
 
             if model1_affinity is not None and abs(model1_affinity - best_affinity_csv) > AFFINITY_TOLERANCE:
                 print(
-                    f"[UYUSMAZLIK] {ligand_id}: CSV={best_affinity_csv} kcal/mol, "
+                    f"[MISMATCH] {ligand_id}: CSV={best_affinity_csv} kcal/mol, "
                     f"PDBQT MODEL 1={model1_affinity} kcal/mol (rep{best_rep})"
                 )
                 n_mismatch += 1
@@ -161,8 +167,8 @@ def main():
         writer.writeheader()
         writer.writerows(manifest_rows)
 
-    print(f"\nBitti: {n_ok} ligand islendi, {n_missing} eksik dosya, {n_mismatch} affinity uyusmazligi.")
-    print(f"Cikti klasoru: {out_dir}")
+    print(f"\nDone: {n_ok} ligands processed, {n_missing} missing files, {n_mismatch} affinity mismatches.")
+    print(f"Output directory: {out_dir}")
     print(f"Manifest: {args.manifest}")
 
 

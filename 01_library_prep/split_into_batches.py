@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-35 bin ligandlik PDBQT klasorunu N'li batch'lere boler.
-Kopyalama yerine symlink kullanir, disk alani israf etmez.
-Tekrar calistirinca zaten olusturulmus symlink'leri atlar (idempotent).
+Splits a large PDBQT directory (tens of thousands of ligands) into batches of N.
 
-Kullanim:
-    python split_into_batches.py /yol/ligandlar /yol/batches --batch-size 8000
+Uses symlinks instead of copies, so no disk space is wasted.
+Re-running skips symlinks that already exist (idempotent).
+
+Usage:
+    python split_into_batches.py /path/to/ligands /path/to/batches --batch-size 8000
 """
 
 import os
@@ -19,14 +20,14 @@ def split_into_batches(src_dir: Path, batch_dir: Path, batch_size: int, pattern:
     total = len(ligand_files)
 
     if total == 0:
-        raise SystemExit(f"'{src_dir}' icinde '{pattern}' desenine uyan dosya bulunamadi.")
+        raise SystemExit(f"no file matching '{pattern}' found in '{src_dir}'.")
 
     n_batches = math.ceil(total / batch_size)
     batch_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"Toplam ligand : {total}")
-    print(f"Batch boyutu  : {batch_size}")
-    print(f"Batch sayisi  : {n_batches}")
+    print(f"Total ligands : {total}")
+    print(f"Batch size    : {batch_size}")
+    print(f"Batch count   : {n_batches}")
     print()
 
     for i in range(n_batches):
@@ -41,17 +42,17 @@ def split_into_batches(src_dir: Path, batch_dir: Path, batch_size: int, pattern:
                 os.symlink(lig.resolve(), link_path)
                 linked += 1
 
-        print(f"{batch_path.name}: {len(chunk)} ligand ({linked} yeni symlink olusturuldu)")
+        print(f"{batch_path.name}: {len(chunk)} ligands ({linked} new symlinks created)")
 
-    print("\nBitti. Simdi run_vina_gpu_batches.sh ile calistirabilirsin.")
+    print("\nDone. You can now run run_vina_gpu_batches.sh.")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Ligand klasorunu batch'lere bol (symlink ile)")
-    parser.add_argument("src_dir", type=Path, help="35 bin ligandin oldugu klasor")
-    parser.add_argument("batch_dir", type=Path, help="Batch klasorlerinin olusturulacagi yer")
+    parser = argparse.ArgumentParser(description="Split a ligand directory into batches (via symlinks)")
+    parser.add_argument("src_dir", type=Path, help="directory holding all ligand files")
+    parser.add_argument("batch_dir", type=Path, help="where the batch directories will be created")
     parser.add_argument("--batch-size", type=int, default=8000)
-    parser.add_argument("--pattern", type=str, default="*.pdbqt", help="Ligand dosya deseni")
+    parser.add_argument("--pattern", type=str, default="*.pdbqt", help="ligand filename pattern")
     args = parser.parse_args()
 
     split_into_batches(args.src_dir, args.batch_dir, args.batch_size, args.pattern)

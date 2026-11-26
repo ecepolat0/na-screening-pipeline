@@ -1,20 +1,21 @@
 """
-QuickVina2-GPU docking sonuclarindan, farkli kosullar (su konfigurasyonu, WT/H274Y)
-icin ayri ayri top-100 hit listesi cikaran script.
+Extracts a separate top-100 hit list per condition (water configuration,
+WT/mutant) from QuickVina2-GPU docking output.
 
-VARSAYIMLAR (kendi kurulumuna gore kontrol et):
-- Her ligand icin bir PDBQT cikti dosyasi var (docking sonrasi).
-- Dosya icinde "REMARK VINA RESULT:" satiri, en iyi pozun (mode 1) affinity
-  degerini ilk sayi olarak iceriyor (kcal/mol, negatif = daha iyi baglanma).
-  Once tek bir dosyada bunu dogrula:
-    grep "RESULT" bir_ornek_dosya.pdbqt
-- Ligand ID'si dosya adindan cikariliyor (orn. "molecule_0001_out.pdbqt" -> "molecule_0001").
-  Kendi dosya adlandirma duzenine gore extract_ligand_id fonksiyonunu degistir.
+ASSUMPTIONS (check them against your own setup):
+- There is one PDBQT output file per ligand (after docking).
+- Inside the file, the "REMARK VINA RESULT:" line carries the affinity of the
+  best pose (mode 1) as its first number (kcal/mol, more negative = better).
+  Verify this on a single file first:
+    grep "RESULT" one_example_file.pdbqt
+- The ligand ID is derived from the filename (e.g. "molecule_0001_out.pdbqt" ->
+  "molecule_0001"). Change the extract_ligand_id function to match your own
+  naming scheme.
 
-REPLICATE UYARISI:
-Adaptif 2-sonra-3 replicate stratejini kullaniyorsan, bu script'i HER REPLICATE
-ICIN AYRI calistirip sonucu pandas ile birlestirip ortalama/en tutarli skoru
-almani oneririm - tek bir replicate'in sonucunu nihai affinite gibi kullanma.
+REPLICATE WARNING:
+If you use an adaptive 2-then-3 replicate strategy, run this script SEPARATELY
+FOR EACH REPLICATE, then merge the results with pandas and take the mean or the
+most consistent score -- never treat a single replicate as the final affinity.
 """
 
 import re
@@ -24,37 +25,38 @@ from pathlib import Path
 
 
 def extract_affinity(pdbqt_path: Path):
-    """PDBQT dosyasindan en iyi pozun (mode 1) affinity degerini ceker."""
+    """Pulls the affinity of the best pose (mode 1) out of a PDBQT file."""
     with open(pdbqt_path, "r") as f:
         for line in f:
             if "RESULT:" in line:
                 match = re.search(r"RESULT:\s*(-?\d+\.?\d*)", line)
                 if match:
                     return float(match.group(1))
-    return None  # affinity bulunamadiysa
+    return None  # if no affinity was found
 
 
 def extract_ligand_id(filename: str) -> str:
-    """Dosya adindan ligand ID'sini cikarir - kendi adlandirma duzenine gore uyarla."""
+    """Extracts the ligand ID from the filename - adapt to your own naming scheme."""
     return filename.replace("_out.pdbqt", "").replace(".pdbqt", "")
 
 
 def extract_parent_id(ligand_id: str) -> str:
-    """Varyant/tautomer/protonasyon/stereo son ekini temizleyip molekulun EBEVEYN ID'sini dondurur.
-    KENDI ADLANDIRMA DUZENINE GORE MUTLAKA KONTROL ET/DUZENLE. Asagidaki desen yaygin kaliplari
-    (molecule_0001_var2, molecule_0001-3, molecule_0001_state1, molecule_0001_tautomer2 gibi)
-    kapsamaya calisiyor - Gypsum-DL ciktinin gercek deseniyle eslesmezse duzeltmen gerekir."""
+    """Strips the variant/tautomer/protonation/stereo suffix and returns the PARENT ID of the molecule.
+    MAKE SURE TO CHECK/EDIT THIS FOR YOUR OWN NAMING SCHEME. The pattern below tries to cover the
+    common shapes (molecule_0001_var2, molecule_0001-3, molecule_0001_state1,
+    molecule_0001_tautomer2) - if it does not match the real pattern of your Gypsum-DL output you
+    will need to fix it."""
     return re.sub(r'([_-](var|variant|tautomer|state|stereo|protonation)?\d+)$', '', ligand_id, flags=re.IGNORECASE)
 
 
 def count_heavy_atoms(pdbqt_path: Path) -> int:
-    """Ilk pozdaki (mode 1) agir atom sayisini sayar - polar hidrojenler (HD) haric.
-    Nonpolar hidrojenler zaten PDBQT'de ayri atom olarak yer almiyor (united-atom)."""
+    """Counts the heavy atoms in the first pose (mode 1) - polar hydrogens (HD) excluded.
+    Nonpolar hydrogens are not separate atoms in a PDBQT anyway (united-atom)."""
     count = 0
     with open(pdbqt_path, "r") as f:
         for line in f:
             if line.startswith("ENDMDL"):
-                break  # ilk pozun sonu, digerlerini sayma
+                break  # end of the first pose, do not count the others
             if line.startswith(("ATOM", "HETATM")):
                 parts = line.split()
                 atom_type = parts[-1] if parts else ""
@@ -64,9 +66,9 @@ def count_heavy_atoms(pdbqt_path: Path) -> int:
 
 
 def print_distribution_summary(values, metric_name="affinity_kcal_mol"):
-    """Verilen metrigin dagilimini ozetler (persentiller) - yigilma var mi gormek icin.
-    Ust bolgede (0.5/1/2/5 persentil) daha ince cozunurluk saglar, cunku hit secim
-    karari genelde tam o bolgede veriliyor."""
+    """Summarises the distribution of the given metric (percentiles) - to see whether it piles up.
+    It gives finer resolution in the top region (0.5/1/2/5 percentiles), because the hit
+    selection decision is usually made exactly there."""
     if not values:
         return
     scores = sorted(values)
@@ -76,44 +78,44 @@ def print_distribution_summary(values, metric_name="affinity_kcal_mol"):
         idx = min(n - 1, int(n * p))
         return scores[idx]
 
-    print(f"  Toplam {n} molekul ({metric_name}).")
+    print(f"  {n} molecules in total ({metric_name}).")
     print(f"  min:             {scores[0]:.3f}")
-    print(f"  0.5. persentil:  {pct(0.005):.3f}  (~{int(n*0.005)} molekul)")
-    print(f"  1. persentil:    {pct(0.01):.3f}  (~{int(n*0.01)} molekul)")
-    print(f"  2. persentil:    {pct(0.02):.3f}  (~{int(n*0.02)} molekul)")
-    print(f"  5. persentil:    {pct(0.05):.3f}  (~{int(n*0.05)} molekul)")
-    print(f"  10. persentil:   {pct(0.10):.3f}")
-    print(f"  25. persentil:   {pct(0.25):.3f}")
-    print(f"  medyan:          {pct(0.50):.3f}")
-    print(f"  75. persentil:   {pct(0.75):.3f}")
+    print(f"  0.5th percentile: {pct(0.005):.3f}  (~{int(n*0.005)} molecules)")
+    print(f"  1st percentile:   {pct(0.01):.3f}  (~{int(n*0.01)} molecules)")
+    print(f"  2nd percentile:   {pct(0.02):.3f}  (~{int(n*0.02)} molecules)")
+    print(f"  5th percentile:   {pct(0.05):.3f}  (~{int(n*0.05)} molecules)")
+    print(f"  10th percentile:  {pct(0.10):.3f}")
+    print(f"  25th percentile:  {pct(0.25):.3f}")
+    print(f"  median:           {pct(0.50):.3f}")
+    print(f"  75th percentile:  {pct(0.75):.3f}")
     print(f"  max:             {scores[-1]:.3f}")
 
 
 def build_top_hits(docked_dir: str, condition_label: str, top_n: int = None,
                     threshold: float = None, rank_by: str = "affinity",
                     dedupe_variants: bool = False):
-    """Bir kosul klasorundeki tum docked PDBQT dosyalarini tarar, secilen metrige gore siralar.
+    """Scans every docked PDBQT file in one condition directory and ranks them by the chosen metric.
 
-    rank_by: "affinity" (ham Vina skoru, kucuk=iyi) ya da "le" (ligand efficiency,
-             -affinity/agir_atom_sayisi, buyuk=iyi - buyuk/esnek moleküllerin boyut
-             avantajini duzeltir).
-    top_n: kac molekul alinacak (rank-bazli kesme). None ise sinir yok.
-    threshold: rank_by="affinity" ise "<=threshold" (orn. -9.0), rank_by="le" ise
-               ">=threshold" (orn. 0.3) anlamina gelir.
-    dedupe_variants: True ise, ayni ebeveyn molekulun (extract_parent_id ile belirlenen)
-               birden fazla varyanti (tautomer/protonasyon/stereo) varsa sadece EN IYI
-               skorlu varyanti tutar - top_n bu durumda "top_n benzersiz molekul" anlamina gelir.
+    rank_by: "affinity" (raw Vina score, lower=better) or "le" (ligand efficiency,
+             -affinity/heavy_atom_count, higher=better - corrects for the size
+             advantage of large/flexible molecules).
+    top_n: how many molecules to take (rank-based cutoff). None means no limit.
+    threshold: with rank_by="affinity" it means "<=threshold" (e.g. -9.0), with
+               rank_by="le" it means ">=threshold" (e.g. 0.3).
+    dedupe_variants: if True, when the same parent molecule (as determined by
+               extract_parent_id) has several variants (tautomer/protonation/stereo), keeps only
+               the best-scoring one - top_n then means "top_n unique molecules".
     """
     docked_dir = Path(docked_dir)
     if not docked_dir.exists():
-        print(f"UYARI: klasor bulunamadi -> {docked_dir}")
+        print(f"WARNING: directory not found -> {docked_dir}")
         return []
 
     results = []
     for pdbqt_file in docked_dir.glob("*.pdbqt"):
         affinity = extract_affinity(pdbqt_file)
         if affinity is None:
-            print(f"Uyari: affinity bulunamadi -> {pdbqt_file.name}")
+            print(f"Warning: no affinity found -> {pdbqt_file.name}")
             continue
         heavy_atoms = count_heavy_atoms(pdbqt_file)
         le = round(-affinity / heavy_atoms, 4) if heavy_atoms else None
@@ -129,13 +131,13 @@ def build_top_hits(docked_dir: str, condition_label: str, top_n: int = None,
 
     if rank_by == "le":
         results = [r for r in results if r["ligand_efficiency"] is not None]
-        results.sort(key=lambda x: x["ligand_efficiency"], reverse=True)  # buyuk = iyi
+        results.sort(key=lambda x: x["ligand_efficiency"], reverse=True)  # larger = better
         metric_key, metric_name = "ligand_efficiency", "ligand_efficiency"
     else:
-        results.sort(key=lambda x: x["affinity_kcal_mol"])  # kucuk (negatif) = iyi
+        results.sort(key=lambda x: x["affinity_kcal_mol"])  # smaller (more negative) = better
         metric_key, metric_name = "affinity_kcal_mol", "affinity_kcal_mol"
 
-    print(f"[{condition_label}] dagilim ({metric_name}, varyant-bazli, dedupe oncesi):")
+    print(f"[{condition_label}] distribution ({metric_name}, per variant, before dedupe):")
     print_distribution_summary([r[metric_key] for r in results], metric_name)
 
     if dedupe_variants:
@@ -145,11 +147,11 @@ def build_top_hits(docked_dir: str, condition_label: str, top_n: int = None,
             if r["parent_id"] not in seen_parents:
                 seen_parents.add(r["parent_id"])
                 deduped.append(r)
-        print(f"  Varyant birlestirme: {len(results)} varyant -> {len(deduped)} benzersiz molekul")
+        print(f"  Variant merging: {len(results)} variants -> {len(deduped)} unique molecules")
         results = deduped
-        print(f"[{condition_label}] dagilim ({metric_name}, dedupe SONRASI, benzersiz molekul bazinda):")
+        print(f"[{condition_label}] distribution ({metric_name}, AFTER dedupe, per unique molecule):")
         print_distribution_summary([r[metric_key] for r in results], metric_name)
-        print(f"[{condition_label}] dagilim ({metric_name}, dedupe sonrasi, benzersiz molekul):")
+        print(f"[{condition_label}] distribution ({metric_name}, after dedupe, unique molecules):")
         print_distribution_summary([r[metric_key] for r in results], metric_name)
 
     if threshold is not None:
@@ -157,7 +159,7 @@ def build_top_hits(docked_dir: str, condition_label: str, top_n: int = None,
             results = [r for r in results if r["ligand_efficiency"] >= threshold]
         else:
             results = [r for r in results if r["affinity_kcal_mol"] <= threshold]
-        print(f"  esik ({threshold}) sonrasi kalan: {len(results)}")
+        print(f"  remaining after the threshold ({threshold}): {len(results)}")
 
     if top_n is not None:
         results = results[:top_n]
@@ -172,29 +174,29 @@ def save_to_csv(hits, output_path: str):
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(hits)
-    print(f"{len(hits)} hit kaydedildi -> {output_path}")
+    print(f"{len(hits)} hits written -> {output_path}")
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="QuickVina2-GPU docking sonuclarindan bir kosul icin top-N ya da esik-bazli hit listesi cikarir."
+        description="Extracts a top-N or threshold-based hit list for one condition from QuickVina2-GPU docking output."
     )
-    parser.add_argument("docked_dir", help="Docked PDBQT dosyalarinin bulundugu klasor")
-    parser.add_argument("condition_label", help="Bu kosulun etiketi, orn. WT_1water")
+    parser.add_argument("docked_dir", help="Directory holding the docked PDBQT files")
+    parser.add_argument("condition_label", help="Label for this condition, e.g. WT_1water")
     parser.add_argument("--rank_by", choices=["affinity", "le"], default="affinity",
-                         help="affinity: ham Vina skoru. le: ligand efficiency (boyut-normalize).")
+                         help="affinity: raw Vina score. le: ligand efficiency (size-normalised).")
     parser.add_argument("--top_n", type=int, default=None,
-                         help="Kac hit alinacak (rank-bazli kesme). --threshold verilmezse varsayilan 100.")
+                         help="How many hits to take (rank-based cutoff). Defaults to 100 when --threshold is not given.")
     parser.add_argument("--threshold", type=float, default=None,
-                         help="rank_by=affinity icin ust sinir (orn. -9.0), rank_by=le icin alt sinir (orn. 0.3)")
+                         help="Upper bound for rank_by=affinity (e.g. -9.0), lower bound for rank_by=le (e.g. 0.3)")
     parser.add_argument("--dedupe_variants", action="store_true",
-                         help="Ayni ebeveyn molekulun varyantlarindan (tautomer/protonasyon/stereo) "
-                              "sadece en iyisini tutar; top_n bu durumda benzersiz molekul sayisi olur.")
-    parser.add_argument("--out", default=None, help="Cikti CSV adi (varsayilan otomatik olusturulur)")
+                         help="Of several variants of the same parent molecule (tautomer/protonation/stereo) "
+                              "keeps only the best one; top_n then means the number of unique molecules.")
+    parser.add_argument("--out", default=None, help="Output CSV name (generated automatically by default)")
     args = parser.parse_args()
 
     if args.top_n is None and args.threshold is None:
-        args.top_n = 100  # ikisi de verilmediyse eski varsayilan davranis
+        args.top_n = 100  # if neither was given, keep the old default behaviour
 
     label_part = f"{args.top_n}" if args.top_n is not None else f"thr{args.threshold}"
     dedupe_part = "_dedupe" if args.dedupe_variants else ""

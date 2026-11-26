@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
 """
-CSV'deki ligand ID'lerine gore PDBQT dosyalarini havuzdan ayiklar.
+Picks PDBQT files out of a pool according to the ligand IDs listed in a CSV.
 
-KULLANIM
-  # tek csv
-  python collect_pdbqt.py --csv hits.csv --pdbqt-dir docking_out/ --out secilen/
+USAGE
+  # a single csv
+  python collect_pdbqt.py --csv hits.csv --pdbqt-dir docking_out/ --out selected/
 
-  # birden fazla csv ya da bir dizin dolusu csv
-  python collect_pdbqt.py --csv sonuclar/ --pdbqt-dir docking_out/ --out secilen/
+  # several csv files, or a directory full of them
+  python collect_pdbqt.py --csv results/ --pdbqt-dir docking_out/ --out selected/
 
-  # kolon adini kendin ver
+  # name the column yourself
   python collect_pdbqt.py --csv hits.csv --column ligand_id \
-                          --pdbqt-dir docking_out/ --out secilen/
+                          --pdbqt-dir docking_out/ --out selected/
 
-  # once ne olacagini gor (kopyalama yok)
+  # see what would happen first (no copying)
   python collect_pdbqt.py --csv hits.csv --pdbqt-dir docking_out/ \
-                          --out secilen/ --dry-run
+                          --out selected/ --dry-run
 
-NOTLAR
-  - PDBQT havuzu ALT DIZINLERE kadar taranir.
-  - Bir ID birden fazla dosyayla eslesebilir (var1..var5 gibi Gypsum-DL
-    varyantlari, _out son ekleri). Varsayilan olarak HEPSI kopyalanir;
-    sadece birini istiyorsan --first-only kullan.
-  - Hicbir sey silinmez, kaynak dosyalara dokunulmaz.
+NOTES
+  - The PDBQT pool is searched RECURSIVELY, into subdirectories.
+  - One ID can match several files (Gypsum-DL variants such as var1..var5,
+    _out suffixes). By default ALL of them are copied; use --first-only if you
+    want just one.
+  - Nothing is ever deleted and the source files are not touched.
 """
 
 import argparse
@@ -36,25 +36,25 @@ from pathlib import Path
 ID_HEADER_HINTS = ("ligand", "id", "name", "molecule", "compound",
                    "title", "cnp", "zinc", "smiles_id", "mol")
 
-# tek kolonlu dosyalarda basligi TAM eslesmeyle tespit et
-# (alt dize kullanilirsa "untitled_line_329" icindeki "title" yanlis eslesir)
+# in single-column files, detect the header by an EXACT match
+# (with a substring match, the "title" inside "untitled_line_329" matches by mistake)
 HEADER_WORDS = {
     "id", "ids", "ligand", "ligandid", "ligands", "name", "names",
     "molecule", "moleculeid", "molname", "mol", "molid", "compound",
     "compoundid", "title", "cmpd", "zincid", "code", "identifier",
 }
 
-# dosya adi normalizasyonunda atilacak son ekler
+# suffixes dropped when normalising a filename
 SUFFIX_RE = re.compile(
     r"_(out|docked|dock|result|pose\d*|model\d*|best|min|rigid|flex)$",
     re.IGNORECASE,
 )
-# varyant son eki: __var3 / _var3 / -var3
+# variant suffix: __var3 / _var3 / -var3
 VARIANT_RE = re.compile(r"[_\-]{1,2}var\d+$", re.IGNORECASE)
 
 
 def strip_suffixes(stem: str) -> str:
-    """Tekrar tekrar bilinen son ekleri at."""
+    """Repeatedly strip the known suffixes."""
     prev = None
     s = stem
     while s != prev:
@@ -64,13 +64,13 @@ def strip_suffixes(stem: str) -> str:
 
 
 def base_id(stem: str) -> str:
-    """Varyant ekini de atarak ana ID'yi ver."""
+    """Return the parent ID, stripping the variant suffix as well."""
     return VARIANT_RE.sub("", strip_suffixes(stem))
 
 
 # --------------------------------------------------------------------
 def read_ids(csv_paths, column=None):
-    """CSV(ler)den ID listesi cikar. Sirayi ve kaynak dosyayi korur."""
+    """Extract the ID list from the CSV file(s). Preserves order and source file."""
     ids = []
     seen = set()
 
@@ -81,11 +81,11 @@ def read_ids(csv_paths, column=None):
             try:
                 dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
             except csv.Error:
-                dialect = csv.excel          # tek kolonlu dosya: virgul varsay
+                dialect = csv.excel          # single-column file: assume comma
             try:
                 has_header = csv.Sniffer().has_header(sample) if sample else False
             except csv.Error:
-                # tek kolon: ilk satir TAM olarak bir baslik kelimesiyse baslik say
+                # single column: treat the first row as a header only if it is EXACTLY a header word
                 first = sample.splitlines()[0].strip().lower() if sample else ""
                 first = re.sub(r"[\s_\-]+", "", first)
                 has_header = first in HEADER_WORDS
@@ -94,7 +94,7 @@ def read_ids(csv_paths, column=None):
             rows = [r for r in reader if r and any(c.strip() for c in r)]
 
         if not rows:
-            print(f"  UYARI: bos dosya -> {p.name}")
+            print(f"  WARNING: empty file -> {p.name}")
             continue
 
         col_idx = 0
@@ -107,17 +107,17 @@ def read_ids(csv_paths, column=None):
                 if column in header:
                     col_idx = header.index(column)
                 else:
-                    sys.exit(f"HATA: '{column}' kolonu {p.name} icinde yok. "
-                             f"Mevcut kolonlar: {header}")
+                    sys.exit(f"ERROR: column '{column}' is not present in {p.name}. "
+                             f"Columns present: {header}")
             else:
-                # ipucu iceren ilk kolonu sec
+                # pick the first column that contains a hint word
                 for i, h in enumerate(header):
                     if any(k in h.lower() for k in ID_HEADER_HINTS):
                         col_idx = i
                         break
-            print(f"  {p.name}: kolon '{header[col_idx]}' kullaniliyor")
+            print(f"  {p.name}: using column '{header[col_idx]}'")
         else:
-            print(f"  {p.name}: basliksiz, 1. kolon kullaniliyor")
+            print(f"  {p.name}: no header, using column 1")
 
         n_before = len(ids)
         for r in rows:
@@ -126,7 +126,7 @@ def read_ids(csv_paths, column=None):
             val = r[col_idx].strip().strip('"').strip("'")
             if not val or val.startswith("#"):
                 continue
-            # uzanti yazilmissa at
+            # drop the extension if one was written
             for e in (".pdbqt", ".pdb", ".sdf", ".mol2"):
                 if val.lower().endswith(e):
                     val = val[: -len(e)]
@@ -139,10 +139,10 @@ def read_ids(csv_paths, column=None):
 
 
 def index_pdbqt(pool: Path):
-    """Havuzdaki pdbqt dosyalarini birden fazla anahtarla indeksle."""
-    exact = defaultdict(list)    # tam dosya adi (uzantisiz)
+    """Index the pdbqt files in the pool under several keys."""
+    exact = defaultdict(list)    # full filename (without extension)
     stripped = defaultdict(list)  # _out vb. atilmis
-    base = defaultdict(list)      # varyant eki de atilmis
+    base = defaultdict(list)      # variant suffix stripped as well
 
     files = sorted(pool.rglob("*.pdbqt"))
     for f in files:
@@ -154,17 +154,17 @@ def index_pdbqt(pool: Path):
 
 
 def match(lig_id, exact, stripped, base):
-    """ID icin dosya(lar) bul. (dosyalar, yontem) dondurur."""
+    """Find the file(s) for an ID. Returns (files, method)."""
     for table, label in ((exact, "tam"),
                          (stripped, "sonek-atilmis"),
-                         (base, "varyant-grubu")):
+                         (base, "variant-group")):
         if lig_id in table:
             return table[lig_id], label
 
-    # ID'nin kendisi varyantli yazilmissa ana ID ile dene
+    # if the ID itself was written with a variant suffix, try the parent ID
     b = base_id(lig_id)
     if b != lig_id and b in base:
-        return base[b], "varyant-grubu"
+        return base[b], "variant-group"
 
     return [], ""
 
@@ -173,18 +173,18 @@ def match(lig_id, exact, stripped, base):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", required=True, nargs="+",
-                    help="CSV dosyasi/dosyalari ya da CSV iceren dizin")
+                    help="CSV file(s), or a directory containing CSV files")
     ap.add_argument("--pdbqt-dir", required=True,
-                    help="PDBQT havuzu (alt dizinler de taranir)")
-    ap.add_argument("--out", required=True, help="Cikti dizini")
+                    help="PDBQT pool (subdirectories are searched too)")
+    ap.add_argument("--out", required=True, help="Output directory")
     ap.add_argument("--column", default=None,
-                    help="ID kolonunun adi (verilmezse otomatik bulunur)")
+                    help="Name of the ID column (detected automatically if omitted)")
     ap.add_argument("--first-only", action="store_true",
-                    help="Bir ID birden fazla dosyayla eslesirse sadece ilkini al")
+                    help="If an ID matches several files, take only the first")
     ap.add_argument("--symlink", action="store_true",
-                    help="Kopyalamak yerine sembolik link olustur")
+                    help="Create symbolic links instead of copying")
     ap.add_argument("--dry-run", action="store_true",
-                    help="Hicbir sey kopyalama, sadece ne olacagini goster")
+                    help="Copy nothing, only show what would happen")
     args = ap.parse_args()
 
     # --- CSV yollarini topla ---
@@ -197,26 +197,26 @@ def main():
         elif p.exists():
             csv_paths.append(p)
         else:
-            sys.exit(f"HATA: bulunamadi -> {p}")
+            sys.exit(f"ERROR: not found -> {p}")
     if not csv_paths:
-        sys.exit("HATA: hic CSV bulunamadi.")
+        sys.exit("ERROR: no CSV file found.")
 
     pool = Path(args.pdbqt_dir).expanduser()
     if not pool.is_dir():
-        sys.exit(f"HATA: PDBQT dizini yok -> {pool}")
+        sys.exit(f"ERROR: PDBQT directory does not exist -> {pool}")
 
     outdir = Path(args.out).expanduser()
 
-    print(f"CSV okunuyor ({len(csv_paths)} dosya):")
+    print(f"Reading CSV ({len(csv_paths)} files):")
     ids = read_ids(csv_paths, args.column)
     print(f"\nToplam benzersiz ID: {len(ids)}")
 
-    print(f"\nPDBQT havuzu taraniyor: {pool}")
+    print(f"\nScanning the PDBQT pool: {pool}")
     files, exact, stripped, base = index_pdbqt(pool)
-    print(f"  {len(files)} pdbqt dosyasi indekslendi")
+    print(f"  {len(files)} pdbqt files indexed")
 
     if not files:
-        sys.exit("HATA: havuzda hic .pdbqt yok.")
+        sys.exit("ERROR: the pool holds no .pdbqt files.")
 
     # --- eslestir ---
     plan = []
@@ -235,7 +235,7 @@ def main():
             plan.append((lig_id, f))
 
     print(f"\nEslesme: {len(ids) - len(missing)}/{len(ids)} ID  "
-          f"-> {len(plan)} dosya")
+          f"-> {len(plan)} files")
     for m, n in method_count.items():
         print(f"    {m:16s} {n} ID")
     if missing:
@@ -243,11 +243,11 @@ def main():
         for m in missing[:10]:
             print(f"    {m}")
         if len(missing) > 10:
-            print(f"    ... ve {len(missing) - 10} tane daha")
+            print(f"    ... and {len(missing) - 10} more")
 
     if args.dry_run:
-        print("\n--dry-run: hicbir sey kopyalanmadi.")
-        print("Ornek plan (ilk 10):")
+        print("\n--dry-run: nothing was copied.")
+        print("Example plan (first 10):")
         for lig_id, f in plan[:10]:
             print(f"    {lig_id:35s} <- {f.name}")
         return
@@ -259,7 +259,7 @@ def main():
 
     for lig_id, f in plan:
         dest = outdir / f.name
-        # ayni ada sahip farkli dosya varsa cakismayi onle
+        # avoid a clash when a different file has the same name
         if dest.exists() and used.get(dest.name) != str(f):
             i = 2
             while (outdir / f"{f.stem}_{i}{f.suffix}").exists():
@@ -285,13 +285,13 @@ def main():
             w.writerow([m, "ESLESMEDI", ""])
 
     print(f"\n{'='*60}")
-    print(f" Kopyalanan : {n_copy}")
+    print(f" Copied     : {n_copy}")
     if n_skip:
-        print(f" Atlanan    : {n_skip} (zaten vardi)")
-    print(f" Cikti      : {outdir}/")
+        print(f" Skipped    : {n_skip} (already present)")
+    print(f" Output     : {outdir}/")
     print(f" Rapor      : {outdir}/eslestirme_raporu.csv")
     print(f"{'='*60}")
-    print(f"\nSonraki adim:")
+    print(f"\nNext step:")
     print(f"  python restore_ligands.py --poses {outdir} \\")
     print(f"         --library <gypsum_cikti_dizini> --out ligands_fixed/")
 

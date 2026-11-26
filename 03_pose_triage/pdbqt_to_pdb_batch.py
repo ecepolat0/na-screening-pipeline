@@ -2,10 +2,10 @@
 """
 pdbqt_to_pdb_batch.py
 
-extract_best_pose.py ciktisi olan (top500_best_pose_pdbqt/) tekli-pose PDBQT
-dosyalarini OpenBabel ile PDB formatina cevirir (PLIP girdisi icin).
+Converts the single-pose PDBQT files produced by extract_best_pose.py
+(top500_best_pose_pdbqt/) to PDB format with OpenBabel, for PLIP input.
 
-Kullanim:
+Usage:
     python pdbqt_to_pdb_batch.py --in-dir top500_best_pose_pdbqt --out-dir top500_pdb
     python pdbqt_to_pdb_batch.py --in-dir top500_best_pose_pdbqt --out-dir top500_pdb --jobs 4
 """
@@ -27,10 +27,10 @@ def convert_one(pdbqt_path: Path, out_dir: Path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="PDBQT -> PDB toplu donusum (OpenBabel)")
-    parser.add_argument("--in-dir", required=True, help="extract_best_pose.py cikti klasoru")
-    parser.add_argument("--out-dir", default="top500_pdb", help="PDB cikti klasoru")
-    parser.add_argument("--jobs", type=int, default=1, help="Paralel islem sayisi (varsayilan: 1, sirali)")
+    parser = argparse.ArgumentParser(description="Batch PDBQT -> PDB conversion (OpenBabel)")
+    parser.add_argument("--in-dir", required=True, help="output directory of extract_best_pose.py")
+    parser.add_argument("--out-dir", default="top500_pdb", help="PDB output directory")
+    parser.add_argument("--jobs", type=int, default=1, help="number of parallel jobs (default: 1, sequential)")
     args = parser.parse_args()
 
     in_dir = Path(args.in_dir)
@@ -39,7 +39,7 @@ def main():
 
     pdbqt_files = sorted(in_dir.glob("*.pdbqt"))
     if not pdbqt_files:
-        print(f"[HATA] {in_dir} icinde .pdbqt dosyasi bulunamadi")
+        print(f"[ERROR] no .pdbqt file found in {in_dir}")
         return
 
     failed = []
@@ -59,9 +59,9 @@ def main():
             if not ok:
                 failed.append((name, err))
 
-    print(f"\n{len(pdbqt_files) - len(failed)}/{len(pdbqt_files)} dosya basariyla donusturuldu.")
+    print(f"\n{len(pdbqt_files) - len(failed)}/{len(pdbqt_files)} files converted successfully.")
     if failed:
-        print(f"\nBasarisiz {len(failed)} dosya:")
+        print(f"\n{len(failed)} files failed:")
         for name, err in failed:
             print(f"  - {name}: {err}")
 

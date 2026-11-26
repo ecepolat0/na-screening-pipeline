@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """
-reorder_gro.py - bir .gro icindeki residue blogunu baska bir yere tasir.
+reorder_gro.py - moves a residue block inside a .gro file to another position.
 
-Kullanim:
+Usage:
     python tools/reorder_gro.py solv.gro LIG 5820 solv_ordered.gro
                                  |        |    |     |
-                                 |        |    |     cikti
-                                 |        |    bu atom numarasindan SONRA yerlestir
-                                 |        tasinacak residue adi
-                                 girdi
+                                 |        |    |     output
+                                 |        |    place it AFTER this atom number
+                                 |        name of the residue to move
+                                 input
 
-NEDEN: gmx genion "Select a continuous group of solvent molecules" der.
-Yani sectigin cozucu grubu KESINTISIZ bir atom blogu olmak zorunda.
-Ligand kristal suyu ile bulk suyun ARASINDA kaliyorsa su blogu ikiye
-bolunur ve genion calismaz. Ligandi tum sulardan once tasiyinca
-sular tek parca haline gelir ve sorun kalkar.
+WHY: gmx genion says "Select a continuous group of solvent molecules".
+That is, the solvent group you pick must be an UNBROKEN block of atoms.
+If the ligand sits BETWEEN the crystal water and the bulk water, the water
+block is split in two and genion will not run. Moving the ligand ahead of all
+the waters makes them one contiguous piece and the problem goes away.
 
-Koordinatlara DOKUNMAZ. Sadece satirlarin sirasini degistirir ve
-atom/residue numaralarini bastan yazar.
+IT DOES NOT TOUCH the coordinates. It only changes the order of the lines and
+rewrites the atom/residue numbers.
 """
 import sys
 
@@ -36,29 +36,29 @@ n = int(lines[1].strip())
 atoms = lines[2:2 + n]
 box = lines[2 + n]
 if len(atoms) != n:
-    fail("%s: baslik %d atom diyor ama o kadar satir yok." % (src, n))
+    fail("%s: the header says %d atoms but the file does not have that many lines." % (src, n))
 
-# tasinacak blok
+# the block to move
 blok = [l for l in atoms if l[5:10].strip() == resname]
 if not blok:
-    fail("%s icinde '%s' adli residue yok." % (src, resname))
+    fail("there is no residue named '%s' in %s." % (src, resname))
 idx = [i for i, l in enumerate(atoms) if l[5:10].strip() == resname]
 if idx != list(range(idx[0], idx[-1] + 1)):
-    fail("'%s' atomlari kesintisiz degil, once onu duzelt." % resname)
+    fail("the atoms of '%s' are not contiguous, fix that first." % resname)
 
-print("tasinan blok : %s, %d atom (mevcut konum: %d..%d)"
+print("block moved  : %s, %d atoms (current position: %d..%d)"
       % (resname, len(blok), idx[0] + 1, idx[-1] + 1))
-print("hedef        : %d. atomdan sonra" % after)
+print("target       : after atom %d" % after)
 
 kalan = [l for i, l in enumerate(atoms) if i not in set(idx)]
 if after < 0 or after > len(kalan):
-    fail("hedef konum araligin disinda (0..%d)." % len(kalan))
+    fail("the target position is outside the range (0..%d)." % len(kalan))
 
 yeni = kalan[:after] + blok + kalan[after:]
 if len(yeni) != n:
-    fail("atom sayisi degisti, iptal.")
+    fail("the atom count changed, aborting.")
 
-# atom ve residue numaralarini bastan yaz
+# rewrite the atom and residue numbers from scratch
 out = []
 prev_key = None
 resno = 0
@@ -75,6 +75,6 @@ with open(dst, "w") as fh:
     fh.write("\n".join(out) + "\n")
     fh.write(box.rstrip() + "\n")
 
-print("\n%s yazildi (%d atom, %d residue)." % (dst, n, resno))
-print("Simdi  python tools/gro_order.py %s  ile yeni sirayi gor ve" % dst)
-print("topol.top'un [ molecules ] bolumunu ona gore duzelt.")
+print("\n%s written (%d atoms, %d residues)." % (dst, n, resno))
+print("Now run  python tools/gro_order.py %s  to see the new order and" % dst)
+print("fix the [ molecules ] section of topol.top accordingly.")

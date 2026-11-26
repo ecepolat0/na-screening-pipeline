@@ -1,22 +1,26 @@
 #!/bin/bash
-# 8000'lik batch'leri sirayla Vina-GPU ile calistirir.
-# Her batch bitince .done dosyasi birakir; script yarida kesilirse
-# (crash, OOM, elektrik vs.) kaldigi yerden devam eder, tamamlanmis
-# batch'leri tekrar calistirmaz.
+# Runs the ligand batches through Vina-GPU one after another.
+# Each finished batch leaves a .done file behind; if the script is interrupted
+# (crash, OOM, power cut) it resumes where it stopped and does not re-run
+# batches that already completed.
 #
-# ASAGIDAKI YOLLARI/BAYRAKLARI KENDI VINA-GPU KURULUMUNA GORE DUZENLE.
-# Ozellikle --receptor / --ligand_directory / --output_directory / --thread
-# bayraklari kullandigin fork'a (Vina-GPU 2.0, QuickVina2-GPU-2.1 vb.)
-# gore degisebilir -- "./Vina-GPU --help" ile dogrula.
+# EDIT THE PATHS/FLAGS BELOW FOR YOUR OWN VINA-GPU INSTALL.
+# In particular --receptor / --ligand_directory / --output_directory / --thread
+# differ between forks (Vina-GPU 2.0, QuickVina2-GPU-2.1 etc.)
+# -- confirm them with "./Vina-GPU --help".
 
 set -euo pipefail
 
-VINA_GPU_BIN="/path/to/Vina-GPU"      # calistirilabilir dosyanin tam yolu
+# ===========================================================================
+# CONFIG -- edit for your own project
+# ===========================================================================
+VINA_GPU_BIN="/path/to/Vina-GPU"      # full path to the executable
 RECEPTOR="/path/to/receptor.pdbqt"
-BATCH_DIR="batches"                   # split_into_batches.py'nin ciktisi
+BATCH_DIR="batches"                   # output of split_into_batches.py
 OUT_DIR="results"
-THREADS=8000                          # Vina-GPU'nun ic GPU paralellik parametresi
-                                       # (ligand sayisiyla karistirma, ayri bir ayar)
+THREADS=8000                          # Vina-GPU's internal GPU parallelism setting
+                                       # (not the ligand count -- a separate knob)
+# ===========================================================================
 
 mkdir -p "$OUT_DIR"
 
@@ -26,12 +30,12 @@ for batch in "$BATCH_DIR"/batch_*/; do
     mkdir -p "$out_sub"
 
     if [ -f "$out_sub/.done" ]; then
-        echo "[atlandi]  $batch_name zaten tamamlanmis"
+        echo "[skipped]  $batch_name already completed"
         continue
     fi
 
     n_ligand=$(find "$batch" -name "*.pdbqt" | wc -l | tr -d ' ')
-    echo "[basliyor] $batch_name  ($n_ligand ligand)"
+    echo "[starting] $batch_name  ($n_ligand ligands)"
 
     "$VINA_GPU_BIN" \
         --receptor "$RECEPTOR" \
@@ -41,7 +45,7 @@ for batch in "$BATCH_DIR"/batch_*/; do
         > "$out_sub/run.log" 2>&1
 
     touch "$out_sub/.done"
-    echo "[bitti]    $batch_name"
+    echo "[done]     $batch_name"
 done
 
-echo "Tum batch'ler tamamlandi."
+echo "All batches completed."

@@ -1,11 +1,11 @@
 """
-Tek klasöre yazılmış QuickVina2-GPU docking çıktılarını (tüm batchler dahil)
-affiniteye (kcal/mol) göre sıralar.
+Sorts QuickVina2-GPU docking output written into a single directory
+(all batches included) by affinity (kcal/mol).
 
-KULLANIM:
-    python sort_affinities.py <docking_output_klasoru> [-o cikti.csv]
+USAGE:
+    python sort_affinities.py <docking_output_dir> [-o out.csv]
 
-Örnek (birden fazla reseptör için):
+Example (for several receptors):
     python sort_affinities.py ~/docking/3TI3_output
     python sort_affinities.py ~/docking/3CL0_output -o 3CL0_sorted.csv
 """
@@ -17,21 +17,21 @@ from pathlib import Path
 
 
 def best_affinity(pdbqt_path):
-    """Bir PDBQT çıktı dosyasındaki en iyi (mode 1) affinite değerini döndürür."""
+    """Returns the best (mode 1) affinity value in a PDBQT output file."""
     with open(pdbqt_path, errors="ignore") as f:
         for line in f:
             if line.startswith("REMARK VINA RESULT"):
                 # Format: REMARK VINA RESULT:    -8.3      0.000      0.000
                 return float(line.split()[3])
-    return None  # affinite bulunamazsa (bozuk dosya vs.)
+    return None  # if no affinity was found (corrupt file etc.)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Docking çıktılarını affiniteye göre sıralar.")
-    parser.add_argument("output_dir", help="PDBQT çıktı dosyalarının bulunduğu klasör")
+    parser = argparse.ArgumentParser(description="Sorts docking output by affinity.")
+    parser.add_argument("output_dir", help="directory holding the PDBQT output files")
     parser.add_argument(
         "-o", "--out",
-        help="Çıktı CSV dosya adı (varsayılan: <klasör_adı>_sorted.csv)",
+        help="output CSV filename (default: <dir_name>_sorted.csv)",
         default=None,
     )
     args = parser.parse_args()
@@ -41,7 +41,7 @@ def main():
 
     pdbqt_files = glob.glob(f"{output_dir}/*.pdbqt")
     if not pdbqt_files:
-        print(f"UYARI: '{output_dir}' içinde .pdbqt dosyası bulunamadı.")
+        print(f"WARNING: no .pdbqt file found in '{output_dir}'.")
         return
 
     results = []
@@ -55,7 +55,7 @@ def main():
         else:
             skipped.append(pdbqt_file)
 
-    # En negatif = en güçlü bağlanma -> küçükten büyüğe sırala
+    # Most negative = strongest binding -> sort ascending
     results.sort(key=lambda x: x[1])
 
     with open(output_csv, "w", newline="") as f:
@@ -63,11 +63,11 @@ def main():
         writer.writerow(["ligand", "affinity_kcal_mol"])
         writer.writerows(results)
 
-    print(f"Toplam {len(results)} ligand sıralandı -> {output_csv}")
+    print(f"{len(results)} ligands sorted -> {output_csv}")
     if skipped:
-        print(f"UYARI: {len(skipped)} dosyada affinite bulunamadı (ilk 5): {skipped[:5]}")
+        print(f"WARNING: no affinity found in {len(skipped)} files (first 5): {skipped[:5]}")
 
-    print("\nEn iyi 10 ligand:")
+    print("\nTop 10 ligands:")
     for name, aff in results[:10]:
         print(f"  {name:30s}  {aff:.2f} kcal/mol")
 
