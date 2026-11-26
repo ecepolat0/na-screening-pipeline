@@ -309,6 +309,33 @@ def make_labeler(bridge, style, short):
 
 HDR_RE = re.compile(r"^([A-Za-z]{2,4})(\d+)\|(.+)$")
 
+# ---------------------------------------------------------------------------
+# Backward compatibility with tables written before the column names were
+# switched to English. Their Turkish headers and yes/no values are mapped onto
+# the current ones while reading, so earlier runs need not be repeated.
+LEGACY_COLUMNS = {
+    "kalinti": "residue", "kalinti_adi": "residue_name", "kalinti_no": "residue_no",
+    "kalinti_ref": "residue_ref", "md_kalinti": "md_residue", "zincir": "chain",
+    "etkilesim": "interaction", "zaman_ns": "time_ns", "durum": "status",
+    "not": "note", "aciklama": "description", "olcut": "criterion", "kare": "frame",
+}
+LEGACY_VALUES = {"evet": "yes", "hayir": "no", "bilinmiyor": "unknown"}
+
+
+def accept_legacy(rows):
+    """Maps the Turkish column names/values of older tables onto the current ones."""
+    for r in rows:
+        for old, new in LEGACY_COLUMNS.items():
+            if old in r and new not in r:
+                r[new] = r.pop(old)
+        for k in [k for k in r if k.startswith("doluluk_")]:
+            r["occupancy_" + k[len("doluluk_"):]] = r.pop(k)
+        for k in [k for k in r if k.startswith("docked_")]:
+            if r[k] in LEGACY_VALUES:
+                r[k] = LEGACY_VALUES[r[k]]
+    return rows
+
+
 
 def rewrite_timeseries(path, lab, out):
     """Rewrites the 'ARG144|Hydrophobic|prolif' part of the column headers with the ref number."""
@@ -384,14 +411,14 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
         return
 
     with open(ts_path, newline="", encoding="utf-8-sig") as fh:
-        ts = list(csv.DictReader(fh))
+        ts = accept_legacy(list(csv.DictReader(fh)))
     with open(occ_path, newline="", encoding="utf-8-sig") as fh:
-        occ = list(csv.DictReader(fh))
+        occ = accept_legacy(list(csv.DictReader(fh)))
     if not ts or not occ:
         print("figure skipped: empty table")
         return
 
-    pcol, dcol = "doluluk_%s_%%" % primary, "docked_%s" % primary
+    pcol, dcol = "occupancy_%s_%%" % primary, "docked_%s" % primary
     if pcol not in occ[0]:
         print("figure skipped: column '%s' is not in the occupancy table" % pcol)
         return
@@ -405,23 +432,23 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
 
     def resnum(r):
         num = None
-        if r.get("kalinti_no"):
+        if r.get("residue_no"):
             try:
-                num = int(float(r["kalinti_no"]))
+                num = int(float(r["residue_no"]))
             except ValueError:
                 num = None
-        rn = (r.get("kalinti_adi") or (r.get("kalinti") or "")[:3]).strip().upper()
+        rn = (r.get("residue_name") or (r.get("residue") or "")[:3]).strip().upper()
         if num is None:
-            mt = re.match(r"^([A-Za-z]{2,4})(\d+)$", (r.get("kalinti") or "").strip())
+            mt = re.match(r"^([A-Za-z]{2,4})(\d+)$", (r.get("residue") or "").strip())
             if mt:
                 rn, num = mt.group(1).upper(), int(mt.group(2))
         return rn, num
 
     keep = [r for r in occ
-            if fnum(r[pcol]) >= min_occ or (has_docked and r.get(dcol) == "evet")]
+            if fnum(r[pcol]) >= min_occ or (has_docked and r.get(dcol) == "yes")]
     if not keep:
         keep = occ[:10]
-    in_dock = (lambda r: r.get(dcol) == "evet") if has_docked else (lambda r: True)
+    in_dock = (lambda r: r.get(dcol) == "yes") if has_docked else (lambda r: True)
     if order == "residue":
         keep.sort(key=lambda r: (not in_dock(r), resnum(r)[1] or 0, -fnum(r[pcol])))
     else:
@@ -437,21 +464,21 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
                          "ps.fonttype": 42, "svg.fonttype": "none", "axes.linewidth": 0.6,
                          "xtick.major.width": 0.6, "ytick.major.width": 0.6})
 
-    times = np.array([fnum(r["zaman_ns"]) for r in ts])
+    times = np.array([fnum(r["time_ns"]) for r in ts])
     tscols = ts[0].keys()
     vecs, res_lbl, tips, occs, dock = [], [], [], [], []
     for r in keep:
         rn, num = resnum(r)
-        key = "%s%d|%s|%s" % (rn, num, r["etkilesim"], primary) if num is not None else None
+        key = "%s%d|%s|%s" % (rn, num, r["interaction"], primary) if num is not None else None
         if key not in tscols:
-            key2 = "%s|%s|%s" % (r.get("kalinti", "").strip(), r["etkilesim"], primary)
+            key2 = "%s|%s|%s" % (r.get("residue", "").strip(), r["interaction"], primary)
             key = key2 if key2 in tscols else None
         vecs.append(np.array([str(x[key]).strip().lower() == "true" for x in ts], dtype=bool)
                     if key else np.zeros(len(ts), dtype=bool))
-        res_lbl.append(lab(num, rn) if num is not None else r.get("kalinti", "?"))
-        tips.append(r["etkilesim"])
+        res_lbl.append(lab(num, rn) if num is not None else r.get("residue", "?"))
+        tips.append(r["interaction"])
         occs.append(fnum(r[pcol]))
-        dock.append(r.get(dcol, "bilinmiyor") if has_docked else None)
+        dock.append(r.get(dcol, "unknown") if has_docked else None)
 
     # displayed type name; if two types fall on the same name in the same residue, add the direction
     disp = [t if raw_names else TYPE_NAME.get(t, t) for t in tips]
@@ -507,7 +534,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
         ax.axhline(y, color="#DDDDDD", lw=0.4)
 
     # separator between groups: present in docked / only in MD
-    n_dk = sum(1 for d in dock if d == "evet") if has_docked else 0
+    n_dk = sum(1 for d in dock if d == "yes") if has_docked else 0
     if has_docked and md_only_sep and 0 < n_dk < nr:
         for a_ in axs:
             a_.axhline(n_dk, color="black", lw=0.9)
@@ -517,9 +544,9 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
         axd = A["dock"]
         axd.set_xlim(0, 1)
         for i, d in enumerate(dock):
-            if d == "evet":
+            if d == "yes":
                 axd.add_patch(Rectangle((0.12, i + 0.12), 0.76, 0.76, color=colour(i), lw=0))
-            elif d not in ("hayir",):
+            elif d not in ("no",):
                 axd.text(0.5, i + 0.5, "?", ha="center", va="center", fontsize=fontsize - 1,
                          color="#777777")
         axd.set_xticks([0.5])
@@ -554,7 +581,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     lab_ax.tick_params(axis="y", length=0)
 
     # legend (only the types in use)
-    if color_mode != "siyah":
+    if color_mode != "black":
         used = []
         for d in base_disp:
             if d not in used:
@@ -598,7 +625,7 @@ def main():
     p.add_argument("--check-ref", default=None,
                    help="which reference --check refers to (default: first reference)")
     p.add_argument("--main-ref", default=None,
-                   help="reference to use for the 'kalinti_ref' column, the time series headers and the figure "
+                   help="reference to use for the 'residue_ref' column, the time series headers and the figure "
                         "labels (default: first reference)")
     p.add_argument("--label", choices=["ref", "ref_md", "md_ref"], default="ref",
                    help="label format: ref=ARG224, ref_md=ARG224 (ARG144), md_ref=ARG144 (ARG224)")
@@ -617,9 +644,9 @@ def main():
     p.add_argument("--figure-width", type=float, default=17.0,
                    help="figure width in cm (single column ~8.5, double column ~17; default 17)")
     p.add_argument("--figure-colour", choices=["type", "black"], default="type",
-                   help="tip=coloured by interaction type (default), siyah=black and white")
+                   help="tip=coloured by interaction type (default), black=black and white")
     p.add_argument("--figure-order", choices=["occupancy", "residue"], default="occupancy",
-                   help="row order: by occupancy (doluluk) or by residue number (kalinti)")
+                   help="row order: by occupancy or by residue number")
     p.add_argument("--figure-dpi", type=int, default=600, help="PNG/TIFF resolution (default 600)")
     p.add_argument("--figure-font", default="Arial", help="font (default Arial)")
     p.add_argument("--figure-fontsize", type=float, default=7.0, help="font size in pt (default 7)")
@@ -684,9 +711,9 @@ def main():
 
     # --- bridge table
     bpath = "%s_residue_bridge.csv" % a.out
-    cols = ["md_no", "md_kalinti"]
+    cols = ["md_no", "md_residue"]
     for nm in names:
-        cols += ["%s_no" % nm, "%s_kalinti" % nm, "%s_ayni_aa" % nm]
+        cols += ["%s_no" % nm, "%s_residue" % nm, "%s_same_aa" % nm]
     with open(bpath, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(cols)
@@ -694,7 +721,7 @@ def main():
             row = [m.num, m.name]
             for nm in names:
                 g = bridges[nm].get(m.num)
-                row += [g[0], g[1], "evet" if g[2] else "hayir"] if g else ["", "", ""]
+                row += [g[0], g[1], "yes" if g[2] else "no"] if g else ["", "", ""]
             w.writerow(row)
     print("\nwritten: %s" % bpath)
 
@@ -784,41 +811,41 @@ def main():
 
 def enrich_table(path, bridges, names, out, lab=None):
     with open(path, newline="", encoding="utf-8-sig") as fh:
-        rows = list(csv.DictReader(fh))
+        rows = accept_legacy(list(csv.DictReader(fh)))
     if not rows:
         print("skipped (empty): %s" % path)
         return
     cols = list(rows[0].keys())
-    has_no = "kalinti_no" in cols
+    has_no = "residue_no" in cols
     miss = 0
     for r in rows:
-        if has_no and str(r.get("kalinti_no", "")).strip():
+        if has_no and str(r.get("residue_no", "")).strip():
             try:
-                num = int(float(r["kalinti_no"]))
+                num = int(float(r["residue_no"]))
             except ValueError:
                 num = None
         else:
-            mt = re.match(r"^([A-Za-z]{2,4})(\d+)$", str(r.get("kalinti", "")).strip())
+            mt = re.match(r"^([A-Za-z]{2,4})(\d+)$", str(r.get("residue", "")).strip())
             num = int(mt.group(2)) if mt else None
-        aa = str(r.get("kalinti_adi") or (r.get("kalinti") or "")[:3]).strip().upper()
+        aa = str(r.get("residue_name") or (r.get("residue") or "")[:3]).strip().upper()
         if lab is not None:
-            r["kalinti_ref"] = lab(num, aa) if num is not None else r.get("kalinti", "")
+            r["residue_ref"] = lab(num, aa) if num is not None else r.get("residue", "")
         for nm in names:
             g = bridges[nm].get(num) if num is not None else None
             if g:
                 r["%s_no" % nm] = g[0]
-                r["%s_kalinti" % nm] = "%s%s" % (g[1], g[0])
+                r["%s_residue" % nm] = "%s%s" % (g[1], g[0])
             else:
                 r["%s_no" % nm] = ""
-                r["%s_kalinti" % nm] = ""
+                r["%s_residue" % nm] = ""
                 miss += 1
         if aa and num is not None and aa not in AA3:
             pass
     newcols = cols[:]
     if lab is not None:
-        newcols += ["kalinti_ref"]
+        newcols += ["residue_ref"]
     for nm in names:
-        newcols += ["%s_no" % nm, "%s_kalinti" % nm]
+        newcols += ["%s_no" % nm, "%s_residue" % nm]
     base = os.path.splitext(os.path.basename(path))[0]
     dst = "%s_%s_ref.csv" % (out, base)
     with open(dst, "w", newline="", encoding="utf-8") as fh:

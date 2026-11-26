@@ -1,32 +1,32 @@
 #!/usr/bin/env python3
 """
-MD boyunca protein-ligand etkilesim dolulugu ve PLIP ile karsilastirma (surum 2).
+Protein-ligand interaction occupancy along an MD trajectory, compared with PLIP (version 2).
 
-Kurulum:
+Installation:
     pip install prolif MDAnalysis rdkit matplotlib pandas
 
-Onerilen is akisi:
-    1) PLIP'e verilecek kareyi bu betikle yaz (numaralar, zincirler, HETATM, HIS adlari duzgun olur):
-         python interaction_occupancy.py -s prot_lig.tpr -f fit.xtc -l LIG --write-frame 85.0 -o kompleks1
-    2) O PDB uzerinde PLIP calistir:
-         plip -f kompleks1_frame.pdb -x -o plip_out
-    3) Karsilastir:
+Recommended workflow:
+    1) Write the frame to be given to PLIP with this script (numbers, chains, HETATM and HIS names come out right):
+         python interaction_occupancy.py -s prot_lig.tpr -f fit.xtc -l LIG --write-frame 85.0 -o complex1
+    2) Run PLIP on that PDB:
+         plip -f complex1_frame.pdb -x -o plip_out
+    3) Compare:
          python interaction_occupancy.py -s prot_lig.tpr -f fit.xtc -l LIG --begin 20 --step 10 \
-             --plip plip_out/kompleks1_kare_report.xml --plip-pdb kompleks1_frame.pdb -o kompleks1
+             --plip plip_out/complex1_frame_report.xml --plip-pdb complex1_frame.pdb -o complex1
 
-Iki olcut seti ayni anda hesaplanir:
-    plip    PLIP'in esikleri ve hidrofobik atom tanimi (PLIP baglari bununla izlenir)
-    prolif  ProLIF varsayilanlari (daha siki H-bagi/iyonik olcutleri)
+Two criteria sets are computed at the same time:
+    plip    PLIP thresholds and hydrophobic atom definition (PLIP bonds are tracked with this one)
+    prolif  ProLIF defaults (stricter H-bond/ionic criteria)
 
-Ciktilar (-o on ekiyle):
-    *_plip_comparison.csv  PLIP'teki her etkilesimin MD'deki durumu
-    *_occupancy.csv             MD'de gorulen tum etkilesimler, iki olcut icin doluluk yuzdesi
-    *_time_series.csv        kare kare var/yok tablosu
-    *_interactions.pdf / .png    zaman boyunca etkilesim seridi
-    *_log.txt                 kullanilan parametreler, olcutler, kontroller ve tum uyarilar
+Outputs (with the -o prefix):
+    *_plip_comparison.csv  the MD status of every interaction reported by PLIP
+    *_occupancy.csv             all interactions seen in the MD, occupancy percentage for both criteria
+    *_time_series.csv        frame-by-frame present/absent table
+    *_interactions.pdf / .png    interaction barcode over time
+    *_log.txt                 parameters used, criteria, checks and all warnings
 
-Betik neleri kendisi duzeltir, neleri duzeltemez:  *_log.txt dosyasinin sonundaki
-"SINIRLAR" bolumune bak.
+What the script fixes itself and what it cannot fix:  see the
+'LIMITATIONS' section at the end of the *_log.txt file.
 """
 import argparse
 import collections
@@ -42,7 +42,7 @@ import prolif as plf
 from rdkit import Chem
 
 # --------------------------------------------------------------------------------------
-# Olcutler
+# Criteria
 # --------------------------------------------------------------------------------------
 BASE_TYPES = ["Hydrophobic", "HBDonor", "HBAcceptor", "PiStacking", "Anionic", "Cationic",
               "CationPi", "PiCation", "XBDonor", "XBAcceptor"]
@@ -50,7 +50,7 @@ _I = plf.interactions
 
 
 class HydrophobicPLIP(_I.Hydrophobic):
-    # PLIP: yalnizca C/H komsusu olan karbonlar, <= 4.0 A (ProLIF varsayilani metil gruplarini saymaz)
+    # PLIP: only carbons whose neighbours are C/H, <= 4.0 A (the ProLIF default does not count methyl groups)
     def __init__(self):
         super().__init__(hydrophobic="[#6;!$([#6]~[!#1;!#6])]", distance=4.0)
 
@@ -103,24 +103,24 @@ class XBAcceptorPLIP(_I.XBAcceptor):
 
 CRITERIA_TEXT = {
     "plip": [
-        "Hidrofobik : yalnizca C/H komsulu karbonlar arasi <= 4.0 A",
-        "H-bagi     : donor-akseptor <= 4.1 A, D-H...A acisi >= 100 derece",
-        "Iyonik     : yuklu atomlar arasi <= 5.5 A (PLIP yuk merkezleri arasini olcer)",
-        "Pi-istif   : halka merkezleri <= 5.5 A, duzlem acisi 0-30 (paralel) veya 60-90 (T)",
-        "Pi-katyon  : katyon-halka merkezi <= 6.0 A",
-        "Halojen    : <= 4.0 A, acilar 135-180 ve 90-150 derece",
+        "Hydrophobic: <= 4.0 A between carbons whose neighbours are only C/H",
+        "H-bond     : donor-acceptor <= 4.1 A, D-H...A angle >= 100 degrees",
+        "Ionic      : <= 5.5 A between charged atoms (PLIP measures between charge centres)",
+        "Pi-stack   : ring centres <= 5.5 A, plane angle 0-30 (parallel) or 60-90 (T)",
+        "Pi-cation  : cation-ring centre <= 6.0 A",
+        "Halogen    : <= 4.0 A, angles 135-180 and 90-150 degrees",
     ],
     "prolif": [
-        "Hidrofobik : ProLIF hidrofobik atom tanimi (metil ve halka CH2 haric) <= 4.5 A",
-        "H-bagi     : donor-akseptor <= 3.5 A, D-H...A acisi 130-180 derece",
-        "Iyonik     : yuklu atomlar arasi <= 4.5 A",
-        "Pi-istif   : yuz-yuze <= 5.5 A (0-35 derece), kenar-yuz <= 6.5 A (50-90 derece)",
-        "Pi-katyon  : <= 4.5 A, aci 0-30 derece",
-        "Halojen    : <= 3.5 A, acilar 130-180 ve 80-140 derece",
+        "Hydrophobic: ProLIF hydrophobic atom definition (methyl and ring CH2 excluded) <= 4.5 A",
+        "H-bond     : donor-acceptor <= 3.5 A, D-H...A angle 130-180 degrees",
+        "Ionic      : <= 4.5 A between charged atoms",
+        "Pi-stack   : face-to-face <= 5.5 A (0-35 degrees), edge-to-face <= 6.5 A (50-90 degrees)",
+        "Pi-cation  : <= 4.5 A, angle 0-30 degrees",
+        "Halogen    : <= 3.5 A, angles 130-180 and 80-140 degrees",
     ],
 }
 
-# PLIP etiketi -> ProLIF temel tip(ler)i. ProLIF adlari ligandin bakis acisindandir.
+# PLIP label -> ProLIF base type(s). The ProLIF names are from the ligand's point of view.
 PLIP_MAP = {
     "hydrophobic_interaction": ["Hydrophobic"],
     "hydrogen_bond": ["HBDonor", "HBAcceptor"],
@@ -150,7 +150,7 @@ LOG = []
 
 def warn(msg):
     WARNINGS.append(msg)
-    print(f"\nUYARI: {msg}", file=sys.stderr)
+    print(f"\nWARNING: {msg}", file=sys.stderr)
 
 
 def info(msg=""):
@@ -159,60 +159,60 @@ def info(msg=""):
 
 
 def die(msg):
-    sys.exit(f"\nHATA: {msg}")
+    sys.exit(f"\nERROR: {msg}")
 
 
 def norm_res(name):
     n = name.strip().upper()
     n = RES_ALIASES.get(n, n)
     if len(n) == 4 and n[0] in "NC" and RES_ALIASES.get(n[1:], n[1:]) in STD_AA:
-        n = RES_ALIASES.get(n[1:], n[1:])  # AMBER uc kalinti adlari (NALA, CGLY ...)
+        n = RES_ALIASES.get(n[1:], n[1:])  # AMBER terminal residue names (NALA, CGLY ...)
     return n
 
 
 # --------------------------------------------------------------------------------------
-# Arguman
+# Arguments
 # --------------------------------------------------------------------------------------
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("-s", "--top", required=True, help="topoloji: .tpr (onerilir) veya hidrojenli .pdb")
-    p.add_argument("-f", "--traj", required=True, help="trajektori (.xtc), PBC duzeltilmis, topolojiyle ayni atomlar")
+    p.add_argument("-s", "--top", required=True, help="topology: .tpr (recommended) or a .pdb with hydrogens")
+    p.add_argument("-f", "--traj", required=True, help="trajectory (.xtc), PBC corrected, same atoms as the topology")
     g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("-l", "--ligand", help="ligandin kalinti adi (or. LIG, UNL, MOL)")
-    g.add_argument("--ligand-sel", help="ligand icin MDAnalysis secimi (or. 'resname LIG and resid 301')")
-    p.add_argument("--begin", type=float, default=0.0, help="analiz baslangici, ns")
-    p.add_argument("--end", type=float, default=None, help="analiz bitisi, ns")
-    p.add_argument("--step", type=int, default=10, help="her N karede bir analiz et")
-    p.add_argument("--cutoff", type=float, default=20.0, help="ligand cevresinde alinacak protein yaricapi, A")
-    p.add_argument("--threshold", type=float, default=30.0, help="'korunuyor' esigi, %%")
+    g.add_argument("-l", "--ligand", help="residue name of the ligand (e.g. LIG, UNL, MOL)")
+    g.add_argument("--ligand-sel", help="MDAnalysis selection for the ligand (e.g. 'resname LIG and resid 301')")
+    p.add_argument("--begin", type=float, default=0.0, help="start of the analysis, ns")
+    p.add_argument("--end", type=float, default=None, help="end of the analysis, ns")
+    p.add_argument("--step", type=int, default=10, help="analyse every Nth frame")
+    p.add_argument("--cutoff", type=float, default=20.0, help="radius of protein kept around the ligand, A")
+    p.add_argument("--threshold", type=float, default=30.0, help="'conserved' threshold, %%")
     p.add_argument("--criteria", choices=["both", "plip", "prolif"], default="both",
-                   help="hangi olcut seti hesaplansin (varsayilan: ikisi de)")
+                   help="which criteria set to compute (default: both)")
     p.add_argument("--numbering", default=None,
-                   help="kalinti numaralari/zincirleri icin referans PDB (topolojiyle ayni atomlar); "
-                        ".tpr icin gerekmez, numaralar tpr'den okunur")
+                   help="reference PDB for residue numbers/chains (same atoms as the topology); "
+                        "not needed for .tpr, the numbers are read from the tpr")
     p.add_argument("--plip", default=None, help="PLIP report.xml")
     p.add_argument("--plip-hetid", default=None,
-                   help="PLIP raporundaki baglanma bolgesi: HETID veya HETID:ZINCIR:NUMARA")
+                   help="binding site in the PLIP report: HETID or HETID:CHAIN:NUMBER")
     p.add_argument("--plip-pdb", default=None,
-                   help="PLIP'e verilen yapi (MD'den alinmis kare). Verilirse ayni yapida ProLIF'in "
-                        "PLIP baglarini gorup gormedigi sinanir (tanim farki kontrolu)")
-    p.add_argument("--offset", type=int, default=0, help="MD kalinti no = PLIP kalinti no + offset")
+                   help="structure given to PLIP (a frame taken from the MD). If given, it is tested whether ProLIF "
+                        "sees the PLIP bonds in that same structure (definition-difference check)")
+    p.add_argument("--offset", type=int, default=0, help="MD residue no = PLIP residue no + offset")
     p.add_argument("--write-frame", type=float, default=None, metavar="NS",
-                   help="verilen zamana en yakin kareyi PLIP'e uygun PDB olarak yaz ve cik")
-    p.add_argument("-o", "--out", default="etkilesim", help="cikti on eki")
-    p.add_argument("--jobs", type=int, default=None, help="islemci sayisi (varsayilan: otomatik)")
+                   help="write the frame closest to the given time as a PLIP-ready PDB and exit")
+    p.add_argument("-o", "--out", default="interaction", help="output prefix")
+    p.add_argument("--jobs", type=int, default=None, help="number of processors (default: automatic)")
     return p.parse_args()
 
 
 # --------------------------------------------------------------------------------------
-# Yukleme ve numaralandirma
+# Loading and numbering
 # --------------------------------------------------------------------------------------
 def load_universe(top, traj):
-    """Topolojiyi yukler. .tpr ise PDB kalinti numaralarini da yakalar.
+    """Loads the topology. If it is a .tpr, the PDB residue numbers are captured too.
 
-    MDAnalysis .tpr okurken kalinti numaralarini (resinfo.nr) atar ve 1'den baslayan sirali
-    numara verir; bu yuzden PLIP/PDB numaralariyla eslesmez. Burada MDAnalysis'in kendi
-    okuyucusu calisirken okunan tam sayilar izlenerek gercek numaralar alinir.
+    When MDAnalysis reads a .tpr it throws the residue numbers (resinfo.nr) away and assigns sequential
+    numbers starting from 1; that is why they do not match the PLIP/PDB numbers. Here the integers that
+    are read while MDAnalysis' own reader runs are spied on, so the real numbers are recovered.
     """
     captured, state = {}, {"last": None}
     patched = False
@@ -249,15 +249,15 @@ def load_universe(top, traj):
     try:
         u = mda.Universe(top, traj)
     except Exception as e:
-        die(f"dosyalar okunamadi: {e}\n      .tpr surumu desteklenmiyorsa:  gmx trjconv -s prot_lig.tpr -f fit.xtc "
-            f"-dump 0 -o prot_lig.pdb   yazip -s olarak o PDB'yi ver.")
+        die(f"files could not be read: {e}\n      if the .tpr version is not supported:  gmx trjconv -s prot_lig.tpr -f fit.xtc "
+            f"-dump 0 -o prot_lig.pdb   and pass that PDB as -s.")
     finally:
         if patched:
             tu.do_resinfo, tu.do_moltype = o_res, o_mol
 
     if not hasattr(u.atoms, "elements"):
-        warn("topolojide element bilgisi yok, atom adlarindan tahmin ediliyor (or. CA kalsiyum sanilabilir). "
-             ".tpr kullan ya da element sutunu dolu bir PDB ver.")
+        warn("no element information in the topology, elements are guessed from atom names (e.g. CA may be taken for calcium). "
+             "use a .tpr, or give a PDB with a filled element column.")
         u.guess_TopologyAttrs(to_guess=["elements"])
 
     pdb_no, source = None, None
@@ -277,22 +277,22 @@ def load_universe(top, traj):
     if pdb_no is None:
         pdb_no = u.residues.resids.copy()
         if top.lower().endswith(".tpr"):
-            source = "SIRALI (tpr'den PDB numaralari okunamadi)"
-            warn("tpr'den PDB kalinti numaralari okunamadi; numaralar 1'den baslayan sirali numaralar. "
-                 "PLIP ile eslesmesi icin --numbering ile gmx'in yazdigi bir PDB ver.")
+            source = "SEQUENTIAL (PDB numbers could not be read from the tpr)"
+            warn("PDB residue numbers could not be read from the tpr; the numbers are sequential numbers starting from 1. "
+                 "To make them match PLIP, pass a PDB written by gmx with --numbering.")
         else:
-            source = "topoloji dosyasi"
+            source = "topology file"
     return u, pdb_no, source
 
 
 def apply_numbering_pdb(u, pdb_no, path):
     ref = mda.Universe(path)
     if ref.atoms.n_atoms != u.atoms.n_atoms:
-        die(f"--numbering dosyasinda {ref.atoms.n_atoms} atom var, topolojide {u.atoms.n_atoms}. Ayni sistemden uret: "
+        die(f"the --numbering file has {ref.atoms.n_atoms} atoms, the topology has {u.atoms.n_atoms}. Produce it from the same system: "
             f"gmx trjconv -s <tpr> -f <xtc> -dump 0 -o ref.pdb")
     same = np.mean(np.char.strip(ref.atoms.names.astype(str)) == np.char.strip(u.atoms.names.astype(str)))
     if same < 0.95:
-        die(f"--numbering dosyasinin atom adlari topolojiyle uyusmuyor (%{100*same:.0f} ayni).")
+        die(f"the atom names of the --numbering file do not match the topology (%{100*same:.0f} identical).")
     first = np.array([r.atoms[0].index for r in u.residues])
     chains = None
     if hasattr(ref.atoms, "chainIDs"):
@@ -301,7 +301,7 @@ def apply_numbering_pdb(u, pdb_no, path):
 
 
 def build_residue_table(u, pdb_no, ref_chains, prot_all):
-    """Her kalinti icin: ad, ProLIF'in gordugu numara, PDB numarasi, zincir harfi, gosterim etiketi."""
+    """For each residue: name, the number ProLIF sees, PDB number, chain letter, display label."""
     res = u.residues
     n = res.n_residues
     is_prot = np.zeros(n, dtype=bool)
@@ -313,7 +313,7 @@ def build_residue_table(u, pdb_no, ref_chains, prot_all):
         mol = res.molnums
     else:
         mol = res.segindices
-    # zincir harfi: once referans PDB, sonra tek harfli MDAnalysis zinciri, yoksa molekul sirasina gore A, B, ...
+    # chain letter: reference PDB first, then the single-letter MDAnalysis chain, otherwise A, B, ... by molecule order
     letters = np.array([""] * n, dtype=object)
     prot_idx = np.where(is_prot)[0]
     if ref_chains is not None and all(len(c) == 1 for c in ref_chains[prot_idx]):
@@ -335,61 +335,61 @@ def build_residue_table(u, pdb_no, ref_chains, prot_all):
     dup = tab[tab["protein"]].duplicated("label", keep=False)
     if dup.any():
         d = tab[tab["protein"]][dup]
-        warn(f"{d['label'].nunique()} kalinti etiketi birden fazla kalintiya denk geliyor (or. {d['label'].iloc[0]}): "
-             "zincirler ayni numaralari tasiyor ve zincir bilgisi yok. Etiketlere '~sira no' eklendi; "
-             "PLIP eslesmesi bu kalintilarda liganda yakinliga gore yapilacak.")
+        warn(f"{d['label'].nunique()} residue labels map to more than one residue (e.g. {d['label'].iloc[0]}): "
+             "the chains carry the same numbers and there is no chain information. '~seq no' was appended to the labels; "
+             "for these residues the PLIP matching will be done by proximity to the ligand.")
         for i in d.index:
             tab.loc[i, "label"] = f"{tab.loc[i, 'label']}~{tab.loc[i, 'seq_no']}"
     return tab
 
 
 # --------------------------------------------------------------------------------------
-# Secim ve on kontroller
+# Selection and pre-checks
 # --------------------------------------------------------------------------------------
 def select_groups(u, a):
     prot_all = u.select_atoms("protein")
     if len(prot_all) == 0:
-        die("topolojide protein bulunamadi.")
+        die("no protein found in the topology.")
     sel = a.ligand_sel if a.ligand_sel else f"resname {a.ligand}"
     lig = u.select_atoms(sel)
     if len(lig) == 0:
         names = sorted(set(u.select_atoms("not protein").resnames))
-        die(f"'{sel}' secimi bos. Protein disi kalintilar: {names}")
+        die(f"the selection '{sel}' is empty. Non-protein residues: {names}")
     if len(lig & prot_all):
-        die("ligand secimi protein atomlari iceriyor.")
+        die("the ligand selection contains protein atoms.")
     if hasattr(u.atoms, "bonds") and len(lig.fragments) > 1:
-        ids = [f"{r.resname} (sira no {r.resid})" for r in lig.residues]
-        die(f"ligand secimi {len(lig.fragments)} ayri molekul iceriyor: {ids}. "
-            f"Birini --ligand-sel ile sec (or. --ligand-sel 'resname {lig.residues[0].resname} and resid {lig.residues[0].resid}').")
+        ids = [f"{r.resname} (seq no {r.resid})" for r in lig.residues]
+        die(f"the ligand selection contains {len(lig.fragments)} separate molecules: {ids}. "
+            f"Select one of them with --ligand-sel (e.g. --ligand-sel 'resname {lig.residues[0].resname} and resid {lig.residues[0].resid}').")
     if not np.any(lig.elements == "H"):
-        die("ligandda hidrojen yok. ProLIF acik hidrojen ister; .tpr ya da hidrojenli PDB kullan.")
+        die("no hydrogens in the ligand. ProLIF needs explicit hydrogens; use a .tpr or a PDB with hydrogens.")
     hfrac = float(np.mean(prot_all.elements == "H"))
     if hfrac < 0.35:
-        die(f"protein atomlarinin yalnizca %{100*hfrac:.0f}'i hidrojen: polar olmayan hidrojenler eksik "
-            "(birlesik-atom kuvvet alani ya da hidrojensiz PDB). Bu durumda bag mertebeleri ve yukler yanlis cikarilir.")
+        die(f"only %{100*hfrac:.0f} of the protein atoms are hydrogens: the non-polar hydrogens are missing "
+            "(united-atom force field or a PDB without hydrogens). In that case bond orders and charges come out wrong.")
     return prot_all, lig
 
 
 def pocket_selection(u, prot_all, lig, cutoff):
     prot = u.select_atoms(f"protein and byres around {cutoff} group ligand", ligand=lig)
     if len(prot) == 0:
-        die("ligandin cevresinde protein atomu yok. PBC duzeltmesini check et (ligand baska bir kutu goruntusunde olabilir).")
+        die("there are no protein atoms around the ligand. Check the PBC correction (the ligand may be in another box image).")
     other = u.select_atoms("(around 5.0 group ligand) and not protein and not group ligand", ligand=lig)
     if len(other):
         cnt = collections.Counter(other.residues.resnames)
-        warn("ligandin 5 A cevresinde protein sayilmayan kalintilar var ve analize GIRMIYOR: "
+        warn("there are residues within 5 A of the ligand that do not count as protein and are NOT part of the analysis: "
              + ", ".join(f"{k} x{v}" for k, v in cnt.most_common(8))
-             + ". Kofaktor/iyon/su ya da standart disi adli bir amino asit olabilir.")
+             + ". It may be a cofactor/ion/water, or an amino acid with a non-standard name.")
     return prot
 
 
 def chemistry_check(u, lig, prot, tab):
-    """RDKit'in topolojiden cikardigi bag mertebesi/yuk dogru mu? Parsiyel yuk toplamiyla karsilastir."""
+    """Are the bond orders/charges RDKit inferred from the topology correct? Compare them with the partial charge sum."""
     lm = plf.Molecule.from_mda(lig)
     pm = plf.Molecule.from_mda(prot)
     if len(pm.residues) != prot.residues.n_residues:
-        die(f"ProLIF {prot.residues.n_residues} kalinti yerine {len(pm.residues)} kalinti goruyor: ayni ad+numara+zincire "
-            "sahip kalintilar birlesmis. Topolojide zincir bilgisi olmali (.tpr kullan).")
+        die(f"ProLIF sees {len(pm.residues)} residues instead of {prot.residues.n_residues}: residues with the same name+number+chain "
+            "have been merged. The topology must carry chain information (use a .tpr).")
     label2res = {}
     for rid, r in pm.residues.items():
         idx = prot.indices[r.GetAtomWithIdx(0).GetIntProp("_MDAnalysis_index")]
@@ -399,21 +399,21 @@ def chemistry_check(u, lig, prot, tab):
     lig_formal = sum(at.GetFormalCharge() for at in lm.GetAtoms())
     n_arom = sum(1 for ring in lm.GetRingInfo().AtomRings() if all(lm.GetAtomWithIdx(i).GetIsAromatic() for i in ring))
     cat, ani = _I.Cationic().lig_pattern, _I.Cationic().prot_pattern
-    chem = {"lm": lm, "pm": pm, "cat": cat, "ani": ani,
+    chem = {"lm": lm, "pm": pm, "cat": cat, "anion": ani,
             "lig_cation": lm.HasSubstructMatch(cat), "lig_anion": lm.HasSubstructMatch(ani)}
-    info(f"Ligand (ProLIF/RDKit'in gordugu): {smiles}")
-    info(f"  net formal yuk {lig_formal:+d}, aromatik halka {n_arom}, agir atom {lm.GetNumHeavyAtoms()}")
-    info("  -> Bu SMILES ligandinin beklenen yapisiyla ayni mi? Aromatik halkalar ve yukler dogru mu? Degilse "
-         "pi-istifleme/iyonik sonuclar guvenilmez.")
+    info(f"Ligand (as ProLIF/RDKit sees it): {smiles}")
+    info(f"  net formal charge {lig_formal:+d}, aromatic rings {n_arom}, heavy atoms {lm.GetNumHeavyAtoms()}")
+    info("  -> Is this SMILES the same as the expected structure of the ligand? Are the aromatic rings and the charges right? If not, "
+         "the pi-stacking/ionic results are unreliable.")
     if hasattr(u.atoms, "charges"):
         q = float(lig.charges.sum())
-        info(f"  topolojideki parsiyel yuk toplami {q:+.3f}")
+        info(f"  partial charge sum in the topology {q:+.3f}")
         if abs(q - round(q)) > 0.05:
-            warn(f"ligandin parsiyel yuk toplami tam sayi degil ({q:+.3f}); topolojide sorun olabilir.")
+            warn(f"the partial charge sum of the ligand is not an integer ({q:+.3f}); there may be a problem in the topology.")
         elif round(q) != lig_formal:
-            warn(f"ligandin net yuku uyusmuyor: topolojide {round(q):+d}, RDKit cikarimi {lig_formal:+d}. "
-                 "Bag mertebeleri/yukler yanlis cikarilmis; iyonik ve H-bagi sonuclarina guvenme.")
-        # cebin ic kismindaki kalintilar (secim sinirinda kesilen omurga yapay yuk uretir, onlar haric)
+            warn(f"the net charge of the ligand does not match: {round(q):+d} in the topology, {lig_formal:+d} from the RDKit inference. "
+                 "Bond orders/charges were inferred wrongly; do not trust the ionic and H-bond results.")
+        # residues in the interior of the pocket (a backbone cut at the selection boundary creates an artificial charge, those are excluded)
         near = u.select_atoms("protein and byres around 8.0 group ligand", ligand=lig).residues
         formal = collections.Counter()
         for at in pm.GetAtoms():
@@ -423,36 +423,36 @@ def chemistry_check(u, lig, prot, tab):
         for r in near:
             qq = float(r.atoms.charges.sum())
             if abs(qq - round(qq)) < 0.05 and round(qq) != formal.get(r.resindex, 0):
-                bad.append(f"{tab.loc[r.resindex, 'label']} (topoloji {round(qq):+d}, cikarim {formal.get(r.resindex, 0):+d})")
+                bad.append(f"{tab.loc[r.resindex, 'label']} (topology {round(qq):+d}, inferred {formal.get(r.resindex, 0):+d})")
         if bad:
-            warn("ligandin 8 A cevresinde yuk cikarimi topolojiyle uyusmayan kalintilar: " + ", ".join(bad[:10])
-                 + ". Bu kalintilarin iyonik/H-bagi sonuclari hatali olabilir.")
+            warn("residues within 8 A of the ligand whose charge inference does not match the topology: " + ", ".join(bad[:10])
+                 + ". The ionic/H-bond results of these residues may be wrong.")
         chem["charge_checked"] = True
     else:
-        warn("topolojide parsiyel yuk yok (PDB); yuk/bag mertebesi cikarimi dogrulanamadi. .tpr kullanirsan dogrulanir.")
+        warn("no partial charges in the topology (PDB); the charge/bond-order inference could not be validated. It is validated if you use a .tpr.")
         chem["charge_checked"] = False
     return label2res, chem, {"smiles": smiles, "formal": lig_formal, "n_arom": n_arom}
 
 
 # --------------------------------------------------------------------------------------
-# Kareler ve geometri kontrolu
+# Frames and geometry check
 # --------------------------------------------------------------------------------------
 def frame_indices(u, begin_ns, end_ns, step):
     n = len(u.trajectory)
     t0 = u.trajectory[0].time
     dt = u.trajectory.dt if n > 1 else 1.0
     if dt <= 0:
-        die("trajektoride zaman adimi sifir ya da negatif.")
+        die("the time step in the trajectory is zero or negative.")
     start = max(0, int(np.ceil((begin_ns * 1000.0 - t0) / dt - 1e-6)))
     stop = n if end_ns is None else min(n, int(np.floor((end_ns * 1000.0 - t0) / dt + 1e-6)) + 1)
     if start >= stop:
-        die(f"secilen zaman araliginda kare yok (trajektori {t0/1000:.2f}-{(t0 + (n - 1) * dt)/1000:.2f} ns, {n} kare).")
-    # acik indeks listesi: ProLIF paralel modda u.trajectory[0:n:1] dilimini bos donduruyor
+        die(f"no frames in the selected time range (trajectory {t0/1000:.2f}-{(t0 + (n - 1) * dt)/1000:.2f} ns, {n} frames).")
+    # explicit index list: in parallel mode ProLIF returns the slice u.trajectory[0:n:1] empty
     return list(range(start, stop, step))
 
 
 def geometry_qc(u, idx, lig, prot, prot_all, begin_ns, end_ns):
-    """Analiz edilen her karede: gercek zaman, kirik molekul, ligand-protein temasi."""
+    """For every analysed frame: real time, broken molecules, ligand-protein contact."""
     lig_heavy = lig.select_atoms("not element H")
     prot_heavy = prot_all.select_atoms("not element H")
     in_pocket = np.isin(prot_heavy.indices, prot.indices)
@@ -480,33 +480,33 @@ def geometry_qc(u, idx, lig, prot, prot_all, begin_ns, end_ns):
     def ex(lst):
         return ", ".join(f"{t/1000:.1f}" for t in lst[:5]) + (" ..." if len(lst) > 5 else "") + " ns"
     if np.any(np.diff(times) <= 0):
-        warn("kare zamanlari artan sirada degil (birlestirilmis trajektoride tekrar eden kareler olabilir). "
-             "gmx trjcat ile -settime kullanarak duzelt; ilk/ikinci yari karsilastirmasi yanlis olur.")
+        warn("the frame times are not in increasing order (a concatenated trajectory may contain repeated frames). "
+             "Fix it with gmx trjcat using -settime; otherwise the first/second half comparison comes out wrong.")
     elif len(times) > 2 and not np.allclose(np.diff(times), np.diff(times)[0], rtol=1e-3, atol=1e-6):
-        warn("kareler arasi zaman araligi sabit degil; doluluk yuzdeleri kare sayisina gore, sureye gore degil.")
+        warn("the time interval between frames is not constant; occupancy percentages are per frame count, not per time.")
     if times[0] < begin_ns - 1e-6 or (end_ns is not None and times[-1] > end_ns + 1e-6):
-        warn(f"secilen kareler istenen zaman araliginin disina tasiyor ({times[0]:.2f}-{times[-1]:.2f} ns).")
+        warn(f"the selected frames run outside the requested time range ({times[0]:.2f}-{times[-1]:.2f} ns).")
     if broken_l:
-        warn(f"{len(broken_l)}/{n} karede ligand PBC yuzunden parcalanmis (bag > 2.5 A): {ex(broken_l)}. "
-             "Bu karelerde etkilesimler yanlis hesaplanir; trajektoriyi -pbc mol/whole ile yeniden duzelt.")
+        warn(f"in {len(broken_l)}/{n} frames the ligand is broken by PBC (bond > 2.5 A): {ex(broken_l)}. "
+             "Interactions are computed wrongly in these frames; re-correct the trajectory with -pbc mol/whole.")
     if broken_p:
-        warn(f"{len(broken_p)}/{n} karede cep kalintilari PBC yuzunden parcalanmis: {ex(broken_p)}. "
-             "Trajektoriyi -pbc mol/whole ile yeniden duzelt.")
+        warn(f"in {len(broken_p)}/{n} frames the pocket residues are broken by PBC: {ex(broken_p)}. "
+             "Re-correct the trajectory with -pbc mol/whole.")
     if nocontact:
-        warn(f"{len(nocontact)}/{n} karede ligandin proteine en yakin agir atomu 5 A'dan uzak: {ex(nocontact)}. "
-             "Ya ligand ayrildi ya da baska bir kutu goruntusunde (PBC). Bu kareler doluluklari dusurur; "
-             "trajektoriyi goruntuleyip hangisi oldugunu dogrula.")
+        warn(f"in {len(nocontact)}/{n} frames the ligand heavy atom closest to the protein is more than 5 A away: {ex(nocontact)}. "
+             "Either the ligand came off, or it is in another box image (PBC). These frames lower the occupancies; "
+             "view the trajectory to confirm which of the two it is.")
     if outside:
-        warn(f"{len(outside)}/{n} karede ligand, baslangictaki {len(prot.residues)} kalintilik cep seciminin disindaki "
-             f"kalintilara degiyor: {ex(outside)}. Bu temaslar hesaba girmedi; --cutoff degerini buyut.")
+        warn(f"in {len(outside)}/{n} frames the ligand touches residues outside the initial {len(prot.residues)}-residue pocket "
+             f"selection: {ex(outside)}. These contacts were not counted; increase the --cutoff value.")
     if n < 100:
-        warn(f"yalnizca {n} kare analiz ediliyor; yuzdeler kaba olur. --step degerini kucult.")
-    return times, {"kirik_ligand": len(broken_l), "kirik_protein": len(broken_p),
-                   "temassiz": len(nocontact), "cep_disi": len(outside)}
+        warn(f"only {n} frames are being analysed; the percentages will be coarse. Reduce the --step value.")
+    return times, {"broken_ligand": len(broken_l), "broken_protein": len(broken_p),
+                   "no_contact": len(nocontact), "outside_pocket": len(outside)}
 
 
 # --------------------------------------------------------------------------------------
-# Parmak izi
+# Fingerprint
 # --------------------------------------------------------------------------------------
 def interaction_list(criteria):
     out = []
@@ -522,17 +522,17 @@ def run_fingerprint(traj, lig, prot, criteria, jobs, label2res, n_expected):
     fp.run(traj, lig, prot, n_jobs=jobs, progress=False)
     df = fp.to_dataframe()
     if df.empty:
-        die("hic etkilesim bulunamadi. Ligand secimini ve PBC duzeltmesini check et.")
+        die("no interactions found at all. Check the ligand selection and the PBC correction.")
     if len(df) != n_expected:
-        die(f"{n_expected} kare istendi, {len(df)} kare islendi. --jobs 1 ile tekrar dene.")
+        die(f"{n_expected} frames requested, {len(df)} frames processed. Try again with --jobs 1.")
     df = df.T.groupby(level=["protein", "interaction"]).any().T.astype(bool)
     cols = []
     for lab, kind in df.columns:
         if str(lab) not in label2res:
-            die(f"ProLIF etiketi '{lab}' kalinti tablosunda yok (beklenmeyen durum).")
+            die(f"ProLIF label '{lab}' is not in the residue table (unexpected situation).")
         crit = "plip" if kind.endswith("PLIP") else "prolif"
         cols.append((label2res[str(lab)], kind[:-4] if crit == "plip" else kind, crit))
-    df.columns = pd.MultiIndex.from_tuples(cols, names=["resindex", "tip", "olcut"])
+    df.columns = pd.MultiIndex.from_tuples(cols, names=["resindex", "type", "criterion"])
     return df
 
 
@@ -542,19 +542,19 @@ def occupancy_table(df, tab, primary):
     keys = sorted({(r, t) for r, t, _ in df.columns})
     rows = []
     for r, t in keys:
-        row = {"resindex": r, "kalinti": tab.loc[r, "label"], "kalinti_adi": tab.loc[r, "resname"],
-               "kalinti_no": int(tab.loc[r, "pdb_no"]), "zincir": tab.loc[r, "chain"], "etkilesim": t}
+        row = {"resindex": r, "residue": tab.loc[r, "label"], "residue_name": tab.loc[r, "resname"],
+               "residue_no": int(tab.loc[r, "pdb_no"]), "chain": tab.loc[r, "chain"], "interaction": t}
         for crit in ("plip", "prolif"):
             if (r, t, crit) in df.columns:
-                row[f"doluluk_{crit}_%"] = 100.0 * df[(r, t, crit)].mean()
-            elif crit in set(df.columns.get_level_values("olcut")):
-                row[f"doluluk_{crit}_%"] = 0.0
+                row[f"occupancy_{crit}_%"] = 100.0 * df[(r, t, crit)].mean()
+            elif crit in set(df.columns.get_level_values("criterion")):
+                row[f"occupancy_{crit}_%"] = 0.0
         col = df[(r, t, primary)] if (r, t, primary) in df.columns else pd.Series(np.zeros(n, dtype=bool))
-        row["ilk_yari_%"] = 100.0 * col.iloc[:half].mean() if half else np.nan
-        row["ikinci_yari_%"] = 100.0 * col.iloc[half:].mean()
+        row["first_half_%"] = 100.0 * col.iloc[:half].mean() if half else np.nan
+        row["second_half_%"] = 100.0 * col.iloc[half:].mean()
         rows.append(row)
     occ = pd.DataFrame(rows)
-    return occ.sort_values(f"doluluk_{primary}_%", ascending=False).reset_index(drop=True)
+    return occ.sort_values(f"occupancy_{primary}_%", ascending=False).reset_index(drop=True)
 
 
 # --------------------------------------------------------------------------------------
@@ -583,16 +583,16 @@ def read_plip(xml_path, want, lig_names):
                       "position": ident.get("position", ""), "smiles": ident.get("smiles", ""),
                       "inter": inter, "bsres": bsres})
     if not sites:
-        die("PLIP XML dosyasinda <bindingsite> yok. Dogru dosya mi (report.xml)?")
+        die("no <bindingsite> in the PLIP XML file. Is this the right file (report.xml)?")
 
     def tag(s):
         return f"{s['hetid']}:{s['chain']}:{s['position']}"
     fake = [s for s in sites if norm_res(s["hetid"]) in STD_AA or s["hetid"].upper() in ("ACE", "NME", "NMA", "NH2")]
     if fake:
         cnt = collections.Counter(s["hetid"] for s in fake)
-        warn("PLIP " + ", ".join(f"{v} adet {k}" for k, v in cnt.items()) + " kalintisini LIGAND saymis (standart disi ad). "
-             "Bu kalintilar PLIP'te protein olarak degerlendirilmedi; ligandin onlarla etkilesimleri PLIP raporunda YOK. "
-             "PLIP'i --write-frame ile yazilan PDB uzerinde yeniden calistir.")
+        warn("PLIP " + ", ".join(f"{v} {k}" for k, v in cnt.items()) + " residues as LIGAND (non-standard name). "
+             "These residues were not treated as protein by PLIP; the ligand's interactions with them are NOT in the PLIP report. "
+             "Re-run PLIP on the PDB written with --write-frame.")
     if want:
         parts = want.split(":")
         pick = [s for s in sites if s["hetid"] == parts[0]
@@ -603,15 +603,15 @@ def read_plip(xml_path, want, lig_names):
             real = [s for s in sites if s not in fake and s["inter"]]
             if len(real) == 1:
                 pick = real
-                info(f"PLIP baglanma bolgesi: {tag(real[0])} (adi ligand adindan farkli, tek aday oldugu icin secildi)")
+                info(f"PLIP binding site: {tag(real[0])} (its name differs from the ligand name, selected because it was the only candidate)")
     if len(pick) != 1:
-        die(("PLIP raporunda secime uyan baglanma bolgesi yok." if not pick else
-             f"PLIP raporunda secime uyan {len(pick)} baglanma bolgesi var.")
-            + " --plip-hetid ile birini sec. Rapordakiler: " + ", ".join(f"{tag(s)} ({len(s['inter'])} etkilesim)" for s in sites))
+        die(("no binding site in the PLIP report matches the selection." if not pick else
+             f"{len(pick)} binding sites in the PLIP report match the selection.")
+            + " Select one with --plip-hetid. The ones in the report: " + ", ".join(f"{tag(s)} ({len(s['inter'])} interactions)" for s in sites))
     site = pick[0]
     others = [s for s in sites if s is not site and s not in fake and s["inter"]]
     if others:
-        info("PLIP raporundaki diger baglanma bolgeleri yok sayildi: " + ", ".join(tag(s) for s in others))
+        info("other binding sites in the PLIP report were ignored: " + ", ".join(tag(s) for s in others))
     found = []
     for el in site["inter"]:
         def flag(name):
@@ -624,11 +624,11 @@ def read_plip(xml_path, want, lig_names):
         elif el.tag == "pi_cation_interaction" and flag("protcharged"):
             kinds = ["PiCation"] if flag("protcharged") == "true" else ["CationPi"]
         found.append({"no": int(el.findtext("resnr")), "name": (el.findtext("restype") or "").strip(),
-                      "chain": (el.findtext("reschain") or "").strip(), "plip_tip": el.tag, "tipler": tuple(kinds)})
+                      "chain": (el.findtext("reschain") or "").strip(), "plip_type": el.tag, "types": tuple(kinds)})
     if not found:
-        die(f"PLIP baglanma bolgesi {tag(site)} icinde etkilesim yok.")
+        die(f"no interactions inside the PLIP binding site {tag(site)}.")
     plip = pd.DataFrame(found)
-    plip["n_temas"] = plip.groupby(["no", "name", "chain", "plip_tip", "tipler"])["no"].transform("size")
+    plip["n_contacts"] = plip.groupby(["no", "name", "chain", "plip_type", "types"])["no"].transform("size")
     plip = plip.drop_duplicates().reset_index(drop=True)
     return plip, site, tag(site)
 
@@ -652,45 +652,45 @@ def make_matcher(tab, offset, lig, u):
         if len(exact) > 1:
             d = [distance_array(u.residues[c.resindex].atoms.positions, lig_pos).min() for c in exact]
             exact = [exact[int(np.argmin(d))]]
-            warn(f"PLIP kalintisi {name}{no}{chain} MD'de birden fazla kalintiya uyuyor; liganda en yakin olan secildi.")
+            warn(f"PLIP residue {name}{no}{chain} matches more than one residue in the MD; the one closest to the ligand was selected.")
         return int(exact[0].resindex)
     return match, by_no
 
 
 def verify_numbering(plip, site, tab, offset, match, by_no):
-    """PLIP'teki kalinti adlari MD'de ayni numarada mi? Degilse sessizce 'kayboluyor' demek yerine dur."""
+    """Are the PLIP residue names at the same numbers in the MD? If not, stop instead of silently reporting 'lost'."""
     check = {(n, c, a) for n, c, a in site["bsres"]} | {(r.no, r.chain, r.name) for r in plip.itertuples()}
     check = [(n, c, a) for n, c, a in check if a]
     ok = sum(1 for n, c, a in check if any(norm_res(x.resname) == norm_res(a) for x in by_no.get(n + offset, [])))
     frac = ok / max(1, len(check))
-    info(f"Numara kontrolu: PLIP'teki {len(check)} kalintidan {ok} tanesi MD'de ayni numarada ayni adla bulundu.")
+    info(f"Numbering check: {ok} of the {len(check)} PLIP residues were found in the MD at the same number with the same name.")
     if frac >= 0.9:
         if ok < len(check):
             miss = [f"{a}{n}{c}" for n, c, a in check
                     if not any(norm_res(x.resname) == norm_res(a) for x in by_no.get(n + offset, []))]
-            warn("PLIP'teki su kalintilar MD'de ayni numarada bulunamadi: " + ", ".join(sorted(miss)[:10]))
+            warn("the following PLIP residues were not found at the same number in the MD: " + ", ".join(sorted(miss)[:10]))
         return
     best, best_ok = None, 0
     for d in range(-3000, 3001):
         k = sum(1 for n, c, a in check if any(norm_res(x.resname) == norm_res(a) for x in by_no.get(n + d, [])))
         if k > best_ok:
             best, best_ok = d, k
-    msg = (f"PLIP ile MD kalinti numaralari uyusmuyor: {len(check)} kalintidan yalnizca {ok} tanesi eslesti. "
-           "Bu haliyle her PLIP bagi yanlis kalintiya bakilarak 'kayboluyor' cikardi.")
+    msg = (f"PLIP and MD residue numbers do not match: only {ok} of {len(check)} residues matched. "
+           "As it stands, every PLIP bond would be judged against the wrong residue and reported as 'lost'.")
     if best is not None and best_ok >= 0.9 * len(check):
-        msg += f"\n      --offset {best} ile {best_ok}/{len(check)} eslesiyor; bununla tekrar calistir."
+        msg += f"\n      --offset {best} matches {best_ok}/{len(check)}; re-run with that."
     else:
-        msg += ("\n      Tek bir kaydirma da uymuyor (en iyisi " + (f"--offset {best}: {best_ok}/{len(check)}" if best is not None else "yok")
-                + "). PLIP'i --write-frame ile yazilan PDB uzerinde calistir ya da --numbering ile ayni sistemin PDB'sini ver.")
+        msg += ("\n      No single shift fits either (best is " + (f"--offset {best}: {best_ok}/{len(check)}" if best is not None else "none")
+                + "). Run PLIP on the PDB written with --write-frame, or give the PDB of the same system with --numbering.")
     die(msg)
 
 
 def baseline_frame(u, a, lig, prot, prot_all, label2res):
-    """PLIP'in analiz ettigi yapida ayni olcutlerle ProLIF ne goruyor?"""
+    """What does ProLIF see with the same criteria in the structure PLIP analysed?"""
     try:
         ref = mda.Universe(a.plip_pdb)
     except Exception as e:
-        warn(f"--plip-pdb okunamadi ({e}); tanim farki kontrolu yapilmadi.")
+        warn(f"--plip-pdb could not be read ({e}); the definition-difference check was not done.")
         return None
     ag = None
     for cand in (u.atoms, prot_all | lig):
@@ -698,13 +698,13 @@ def baseline_frame(u, a, lig, prot, prot_all, label2res):
             ag = cand
             break
     if ag is None:
-        warn(f"--plip-pdb icinde {ref.atoms.n_atoms} atom var; topolojiyle (tum sistem {u.atoms.n_atoms}, protein+ligand "
-             f"{len(prot_all | lig)}) uyusmuyor. Bu, MD'den alinmis bir kare degil (or. docking pozu); "
-             "tanim farki kontrolu yapilamadi.")
+        warn(f"--plip-pdb contains {ref.atoms.n_atoms} atoms; this does not match the topology (whole system {u.atoms.n_atoms}, protein+ligand "
+             f"{len(prot_all | lig)}). This is not a frame taken from the MD (e.g. a docking pose); "
+             "the definition-difference check could not be done.")
         return None
     same = np.mean(np.char.strip(ref.atoms.names.astype(str)) == np.char.strip(ag.names.astype(str)))
     if same < 0.95:
-        warn(f"--plip-pdb atom adlari topolojiyle uyusmuyor (%{100*same:.0f} ayni); tanim farki kontrolu yapilmadi.")
+        warn(f"--plip-pdb atom names do not match the topology (%{100*same:.0f} identical); the definition-difference check was not done.")
         return None
     from MDAnalysis.coordinates.memory import MemoryReader
     ub = mda.Merge(ag)
@@ -712,7 +712,7 @@ def baseline_frame(u, a, lig, prot, prot_all, label2res):
     pos = {int(i): k for k, i in enumerate(ag.indices)}
     lig_b = ub.atoms[[pos[int(i)] for i in lig.indices]]
     prot_b = ub.atoms[[pos[int(i)] for i in prot.indices]]
-    # Merge kalinti/atom sirasini korur; etiketler ana evrendekiyle ayni
+    # Merge preserves the residue/atom order; the labels are the same as in the main universe
     lab_b = {}
     pm = plf.Molecule.from_mda(prot_b)
     for rid, r in pm.residues.items():
@@ -732,9 +732,9 @@ def baseline_frame(u, a, lig, prot, prot_all, label2res):
 
 
 def compare_with_plip(plip, occ, tab, match, threshold, primary, chem, baseline, u, prot):
-    pcol = f"doluluk_{primary}_%"
+    pcol = f"occupancy_{primary}_%"
     other_crit = "prolif" if primary == "plip" else "plip"
-    ocol = f"doluluk_{other_crit}_%"
+    ocol = f"occupancy_{other_crit}_%"
     out, keys = [], set()
     res_formal_cache = {}
 
@@ -751,95 +751,95 @@ def compare_with_plip(plip, occ, tab, match, threshold, primary, chem, baseline,
         return res_formal_cache[key]
 
     for r in plip.itertuples():
-        row = {"PLIP_kalinti": f"{r.name}{r.no}{r.chain}", "PLIP_tip": r.plip_tip, "PLIP_temas_sayisi": r.n_temas,
-               "MD_kalinti": "", "MD_etkilesim": "", pcol: np.nan}
+        row = {"PLIP_residue": f"{r.name}{r.no}{r.chain}", "PLIP_type": r.plip_type, "PLIP_contact_count": r.n_contacts,
+               "MD_residue": "", "MD_interaction": "", pcol: np.nan}
         if ocol in occ.columns:
             row[ocol] = np.nan
-        row.update({"ilk_yari_%": np.nan, "ikinci_yari_%": np.nan, "PLIP_yapisinda_goruluyor": "",
-                    "ayni_kalintida_diger": "", "durum": "", "not": ""})
+        row.update({"first_half_%": np.nan, "second_half_%": np.nan, "seen_in_PLIP_structure": "",
+                    "other_on_same_residue": "", "status": "", "note": ""})
         ri = match(r.no, r.name, r.chain)
         if ri is None:
-            row["durum"] = "ESLESMEDI"
-            row["not"] = "MD'de bu numarada bu adla kalinti yok; numaralandirmayi check et"
+            row["status"] = "NO MATCH"
+            row["note"] = "there is no residue with this name at this number in the MD; check the numbering"
             out.append(row)
             continue
-        row["MD_kalinti"] = tab.loc[ri, "label"]
-        if not r.tipler:
-            row["durum"] = "hesaplanmadi (su/metal)"
+        row["MD_residue"] = tab.loc[ri, "label"]
+        if not r.types:
+            row["status"] = "not computed (water/metal)"
             out.append(row)
             continue
-        for t in r.tipler:
+        for t in r.types:
             keys.add((ri, t))
         sub = occ[occ["resindex"] == ri]
-        hit = sub[sub["etkilesim"].isin(r.tipler)].sort_values(pcol, ascending=False)
-        other = sub[~sub["etkilesim"].isin(r.tipler)]
-        row["ayni_kalintida_diger"] = "; ".join(f"{k} {o:.0f}%" for k, o in zip(other["etkilesim"], other[pcol]) if o >= 10)
+        hit = sub[sub["interaction"].isin(r.types)].sort_values(pcol, ascending=False)
+        other = sub[~sub["interaction"].isin(r.types)]
+        row["other_on_same_residue"] = "; ".join(f"{k} {o:.0f}%" for k, o in zip(other["interaction"], other[pcol]) if o >= 10)
         if hit.empty:
-            best_t, occv = r.tipler[0], 0.0
-            row.update({pcol: 0.0, "ilk_yari_%": 0.0, "ikinci_yari_%": 0.0})
+            best_t, occv = r.types[0], 0.0
+            row.update({pcol: 0.0, "first_half_%": 0.0, "second_half_%": 0.0})
             if ocol in occ.columns:
                 row[ocol] = 0.0
         else:
             b = hit.iloc[0]
-            best_t, occv = b["etkilesim"], float(b[pcol])
-            row.update({"MD_etkilesim": best_t, pcol: occv, "ilk_yari_%": b["ilk_yari_%"], "ikinci_yari_%": b["ikinci_yari_%"]})
+            best_t, occv = b["interaction"], float(b[pcol])
+            row.update({"MD_interaction": best_t, pcol: occv, "first_half_%": b["first_half_%"], "second_half_%": b["second_half_%"]})
             if ocol in occ.columns:
                 row[ocol] = float(hit[ocol].max())
-        row["durum"] = "korunuyor" if occv >= threshold else ("zayif/gecici" if occv >= 10 else "kayboluyor")
+        row["status"] = "conserved" if occv >= threshold else ("weak/transient" if occv >= 10 else "lost")
         notes = []
-        # PLIP'in yuk varsayimi MD topolojisinde karsilik buluyor mu?
-        if r.plip_tip in ("salt_bridge", "pi_cation_interaction") and occv < threshold:
+        # Does PLIP's charge assumption have a counterpart in the MD topology?
+        if r.plip_type in ("salt_bridge", "pi_cation_interaction") and occv < threshold:
             need = []
-            for t in r.tipler:
+            for t in r.types:
                 if t in ("Cationic", "CationPi"):
-                    need.append(("ligandda katyon", chem["lig_cation"]))
+                    need.append(("cation on the ligand", chem["lig_cation"]))
                 if t == "Anionic":
-                    need.append(("ligandda anyon", chem["lig_anion"]))
+                    need.append(("anion on the ligand", chem["lig_anion"]))
                 if t == "Cationic":
-                    need.append(("kalintida anyon", residue_has(ri, chem["ani"])))
+                    need.append(("anion on the residue", residue_has(ri, chem["anion"])))
                 if t in ("Anionic", "PiCation"):
-                    need.append(("kalintida katyon", residue_has(ri, chem["cat"])))
+                    need.append(("cation on the residue", residue_has(ri, chem["cat"])))
             missing = [n for n, okk in need if not okk]
             if missing and len(missing) == len(need) or any(not okk for _, okk in need):
-                notes.append("MD topolojisinde " + " ve ".join(sorted(set(missing))) + " yok: PLIP bu grubu yuklu VARSAYIYOR "
-                             "(or. tersiyer amin, histidin, karboksilik asit), MD'deki protonasyon farkli")
+                notes.append("no " + " and ".join(sorted(set(missing))) + " in the MD topology: PLIP ASSUMES this group is charged "
+                             "(e.g. tertiary amine, histidine, carboxylic acid), the protonation in the MD differs")
                 if occv < 10:
-                    row["durum"] = "tanim farki (yuk)"
+                    row["status"] = "definition difference (charge)"
         if baseline is not None:
-            seen = any((ri, t, primary) in baseline for t in r.tipler)
-            row["PLIP_yapisinda_goruluyor"] = "evet" if seen else "hayir"
+            seen = any((ri, t, primary) in baseline for t in r.types)
+            row["seen_in_PLIP_structure"] = "yes" if seen else "no"
             if not seen:
-                notes.append("ProLIF bu etkilesimi PLIP'in analiz ettigi yapida da gormuyor: iki aracin tanim farki")
-                if row["durum"] in ("kayboluyor", "zayif/gecici"):
-                    row["durum"] = "tanim farki"
-        if ocol in occ.columns and primary == "plip" and row["durum"] == "korunuyor" and row[ocol] < 10:
-            notes.append("yalnizca PLIP'in genis olcutuyle var; siki olcutle (ProLIF) neredeyse hic yok: zayif temas")
-        row["not"] = "; ".join(notes)
+                notes.append("ProLIF does not see this interaction in the structure PLIP analysed either: a definition difference between the two tools")
+                if row["status"] in ("lost", "weak/transient"):
+                    row["status"] = "definition difference"
+        if ocol in occ.columns and primary == "plip" and row["status"] == "conserved" and row[ocol] < 10:
+            notes.append("present only with PLIP's loose criterion; with the strict criterion (ProLIF) almost never: weak contact")
+        row["note"] = "; ".join(notes)
         out.append(row)
     return pd.DataFrame(out), keys
 
 
 # --------------------------------------------------------------------------------------
-# Cikti
+# Output
 # --------------------------------------------------------------------------------------
 def plot_barcode(df, times_ns, occ, tab, out, primary, min_occ=10.0):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    pcol = f"doluluk_{primary}_%"
+    pcol = f"occupancy_{primary}_%"
     keep = occ[occ[pcol] >= min_occ]
     if keep.empty:
         keep = occ.head(10)
     rows, labels = [], []
     for r in keep.itertuples():
-        key = (r.resindex, r.etkilesim, primary)
+        key = (r.resindex, r.interaction, primary)
         if key in df.columns:
             rows.append(df[key].to_numpy())
-            labels.append(f"{r.kalinti}  {r.etkilesim}  ({getattr(r, '_' + str(list(occ.columns).index(pcol) + 1)):.0f}%)")
+            labels.append(f"{r.residue}  {r.interaction}  ({getattr(r, '_' + str(list(occ.columns).index(pcol) + 1)):.0f}%)")
     data = np.array(rows, dtype=float)
     cm = 1 / 2.54
     fig, ax = plt.subplots(figsize=(16 * cm, max(4, 0.55 * len(rows) + 2) * cm))
-    # kareler esit aralikli olmayabilir: her kareyi kendi zamanina ciz
+    # frames may not be equally spaced: draw each frame at its own time
     edges = np.concatenate([[times_ns[0]], (times_ns[1:] + times_ns[:-1]) / 2, [times_ns[-1]]]) if len(times_ns) > 1 \
         else np.array([times_ns[0] - 0.5, times_ns[0] + 0.5])
     ax.pcolormesh(edges, np.arange(len(rows) + 1), data, cmap="Greys", vmin=0, vmax=1, shading="flat")
@@ -857,7 +857,7 @@ def plot_barcode(df, times_ns, occ, tab, out, primary, min_occ=10.0):
 
 
 def write_plip_pdb(u, a, lig, prot_all, tab):
-    """Verilen zamana en yakin kareyi PLIP'in dogru okuyacagi bicimde yazar."""
+    """Writes the frame closest to the given time in the format PLIP will read correctly."""
     n = len(u.trajectory)
     t0, dt = u.trajectory[0].time, (u.trajectory.dt if n > 1 else 1.0)
     i = int(np.clip(round((a.write_frame * 1000.0 - t0) / dt), 0, n - 1))
@@ -900,38 +900,38 @@ def write_plip_pdb(u, a, lig, prot_all, tab):
         warnings.simplefilter("ignore")
         new.atoms.write(path, bonds=None)
     renamed = sorted({row for row in tab.loc[tab["protein"], "resname"] if norm_res(row) != row and norm_res(row) in STD_AA})
-    print(f"Yazildi: {path}  (kare {i}, t = {ts.time/1000:.2f} ns, {len(sel)} atom)")
-    print(f"  ligand: HETATM, zincir {lig_letter}; protein numaralari PDB numaralari"
-          + (f"; yeniden adlandirilan kalintilar: {', '.join(renamed)} -> standart ad" if renamed else ""))
+    print(f"Written: {path}  (frame {i}, t = {ts.time/1000:.2f} ns, {len(sel)} atoms)")
+    print(f"  ligand: HETATM, chain {lig_letter}; protein numbers are PDB numbers"
+          + (f"; renamed residues: {', '.join(renamed)} -> standard name" if renamed else ""))
     if dropped:
-        print(f"  UYARI: protein ve ligand disindaki {dropped} atom (su/iyon/kofaktor) yazilmadi; "
-              "PLIP su koprusu ve metal etkilesimi gostermez.")
-    print(f"Simdi:  plip -f {path} -x -o plip_out   ve sonra  --plip plip_out/..._report.xml --plip-pdb {path}")
+        print(f"  WARNING: {dropped} atoms outside the protein and the ligand (water/ion/cofactor) were not written; "
+              "PLIP does not report water bridges or metal interactions.")
+    print(f"Now:  plip -f {path} -x -o plip_out   and then  --plip plip_out/..._report.xml --plip-pdb {path}")
 
 
 def write_log(a, path, extra):
-    lines = ["interaction_occupancy.py surum 2", f"command: {' '.join(sys.argv)}",
+    lines = ["interaction_occupancy.py version 2", f"command: {' '.join(sys.argv)}",
              f"ProLIF {plf.__version__}, MDAnalysis {mda.__version__}, RDKit {Chem.rdBase.rdkitVersion}", ""]
     lines += LOG + [""]
     for crit in ("plip", "prolif"):
         if a.criteria in ("both", crit):
-            lines.append(f"Olcut seti '{crit}':")
+            lines.append(f"Criteria set '{crit}':")
             lines += ["  " + t for t in CRITERIA_TEXT[crit]]
-    lines += ["", f"Korunma esigi: >= %{a.threshold:.0f} korunuyor, %10-{a.threshold:.0f} zayif/gecici, < %10 kayboluyor", ""]
+    lines += ["", f"Conservation threshold: >= %{a.threshold:.0f} conserved, %10-{a.threshold:.0f} weak/transient, < %10 lost", ""]
     lines += extra + [""]
-    lines.append(f"UYARILAR ({len(WARNINGS)}):")
-    lines += [f"  {i + 1}. {w}" for i, w in enumerate(WARNINGS)] or ["  yok"]
-    lines += ["", "SINIRLAR (betigin duzeltmedigi, yorumda dikkate alinmasi gerekenler):",
-              "  - 'plip' olcut seti PLIP'in esiklerini ve hidrofobik atom tanimini kullanir ama PLIP'in aynisi degildir:",
-              "    PLIP tuz koprusu kuran gruplar arasinda ayrica H-bagi bildirmez, pi-istifleyen halkalar arasindaki",
-              "    hidrofobik temaslari siler, tuz koprusunde yuk merkezleri arasini olcer ve bazi gruplari (tersiyer amin,",
-              "    histidin, karboksilik asit) protonasyona bakmadan yuklu sayar. H-bagi donor/akseptor atom tanimlari da farklidir.",
-              "    Bu yuzden --plip-pdb ile 'PLIP_yapisinda_goruluyor' sutununu uretmek en guvenilir kontroldur.",
-              "  - Karsilastirma kalinti duzeyindedir: ayni kalintiyla farkli ligand atomu ya da omurga/yan zincir",
-              "    degisimi 'korunuyor' sayilir.",
-              "  - Su kopruleri ve metal koordinasyonu hesaplanmaz.",
-              "  - Protein olarak taninmayan kalintilar (kofaktor, standart disi amino asit) analize girmez.",
-              "  - PLIP ile MD'nin protonasyon durumu farkliysa (PLIP hidrojen ekler) H-bagi yonleri farkli cikabilir."]
+    lines.append(f"WARNINGS ({len(WARNINGS)}):")
+    lines += [f"  {i + 1}. {w}" for i, w in enumerate(WARNINGS)] or ["  none"]
+    lines += ["", "LIMITATIONS (what the script does not fix, to be kept in mind when interpreting):",
+              "  - the 'plip' criteria set uses PLIP's thresholds and hydrophobic atom definition but is not the same as PLIP:",
+              "    PLIP does not also report an H-bond between groups that form a salt bridge, it removes the hydrophobic",
+              "    contacts between pi-stacking rings, it measures between charge centres in a salt bridge and counts some groups (tertiary amine,",
+              "    histidine, carboxylic acid) as charged without looking at protonation. The H-bond donor/acceptor atom definitions also differ.",
+              "    That is why producing the 'seen_in_PLIP_structure' column with --plip-pdb is the most reliable check.",
+              "  - the comparison is at residue level: a different ligand atom on the same residue, or a backbone/side-chain",
+              "    switch, counts as 'conserved'.",
+              "  - water bridges and metal coordination are not computed.",
+              "  - residues not recognised as protein (cofactor, non-standard amino acid) do not enter the analysis.",
+              "  - if the protonation state of PLIP and of the MD differ (PLIP adds hydrogens) the H-bond directions can come out different."]
     open(path, "w").write("\n".join(lines) + "\n")
 
 
@@ -942,7 +942,7 @@ def main():
     ref_chains = None
     if a.numbering:
         pdb_no, ref_chains = apply_numbering_pdb(u, pdb_no, a.numbering)
-        src = f"referans PDB ({a.numbering})"
+        src = f"reference PDB ({a.numbering})"
     prot_all, lig = select_groups(u, a)
     tab = build_residue_table(u, pdb_no, ref_chains, prot_all)
 
@@ -954,75 +954,75 @@ def main():
     u.trajectory[idx[0]]
     prot = pocket_selection(u, prot_all, lig, a.cutoff)
     pr = tab[tab["protein"]]
-    info(f"Sistem: {len(u.atoms)} atom, {len(u.trajectory)} kare; protein {prot_all.residues.n_residues} kalinti "
-         f"({pr['label'].iloc[0]} ... {pr['label'].iloc[-1]}), cep secimi {prot.residues.n_residues} kalinti")
-    info(f"Kalinti numaralari: {src}" + (f"; ProLIF ic numaralari sirali ({pr['seq_no'].iloc[0]}-{pr['seq_no'].iloc[-1]})"
+    info(f"System: {len(u.atoms)} atoms, {len(u.trajectory)} frames; protein {prot_all.residues.n_residues} residues "
+         f"({pr['label'].iloc[0]} ... {pr['label'].iloc[-1]}), pocket selection {prot.residues.n_residues} residues")
+    info(f"Residue numbers: {src}" + (f"; ProLIF internal numbers are sequential ({pr['seq_no'].iloc[0]}-{pr['seq_no'].iloc[-1]})"
                                         if not np.array_equal(pr["seq_no"], pr["pdb_no"]) else ""))
     label2res, chem, liginfo = chemistry_check(u, lig, prot, tab)
     times_ns, qc = geometry_qc(u, idx, lig, prot, prot_all, a.begin, a.end)
-    info(f"Analiz edilen kare: {len(idx)}  ({times_ns[0]:.2f}-{times_ns[-1]:.2f} ns)")
+    info(f"Analysed frames: {len(idx)}  ({times_ns[0]:.2f}-{times_ns[-1]:.2f} ns)")
 
     primary = "plip" if a.criteria in ("both", "plip") else "prolif"
     df = run_fingerprint(u.trajectory[idx], lig, prot, a.criteria, a.jobs, label2res, len(idx))
     occ = occupancy_table(df, tab, primary)
-    pcol = f"doluluk_{primary}_%"
-    extra = [f"Geometri kontrolu: kirik ligand {qc['kirik_ligand']}, kirik protein {qc['kirik_protein']}, "
-             f"temassiz {qc['temassiz']}, cep disi {qc['cep_disi']} kare (toplam {len(idx)})"]
+    pcol = f"occupancy_{primary}_%"
+    extra = [f"Geometry check: broken ligand {qc['broken_ligand']}, broken protein {qc['broken_protein']}, "
+             f"no contact {qc['no_contact']}, outside pocket {qc['outside_pocket']} frames (total {len(idx)})"]
 
     ts = pd.DataFrame({f"{tab.loc[r, 'label']}|{t}|{c}": df[(r, t, c)].to_numpy() for r, t, c in df.columns})
-    ts.insert(0, "zaman_ns", times_ns)
-    ts.insert(0, "kare", idx)
+    ts.insert(0, "time_ns", times_ns)
+    ts.insert(0, "frame", idx)
     ts.to_csv(f"{a.out}_time_series.csv", index=False)
 
-    occ["PLIP_te_var"] = ""
+    occ["present_in_PLIP"] = ""
     if a.plip:
         lig_names = {str(x).upper() for x in lig.residues.resnames}
         plip, site, site_tag = read_plip(a.plip, a.plip_hetid, lig_names)
-        info(f"PLIP baglanma bolgesi: {site_tag}, {len(plip)} farkli etkilesim")
+        info(f"PLIP binding site: {site_tag}, {len(plip)} distinct interactions")
         if site["smiles"]:
             pm_ = Chem.MolFromSmiles(site["smiles"], sanitize=False)
             if pm_ is not None and pm_.GetNumHeavyAtoms() != chem["lm"].GetNumHeavyAtoms():
-                warn(f"PLIP'teki ligand {pm_.GetNumHeavyAtoms()} agir atomlu, MD'deki {chem['lm'].GetNumHeavyAtoms()}: "
-                     "ayni molekul olmayabilir ya da PLIP ligandi farkli tanimlamis.")
+                warn(f"the PLIP ligand has {pm_.GetNumHeavyAtoms()} heavy atoms, the MD one {chem['lm'].GetNumHeavyAtoms()}: "
+                     "they may not be the same molecule, or PLIP identified the ligand differently.")
         match, by_no = make_matcher(tab, a.offset, lig, u)
         verify_numbering(plip, site, tab, a.offset, match, by_no)
         baseline = baseline_frame(u, a, lig, prot, prot_all, label2res) if a.plip_pdb else None
         if not a.plip_pdb:
-            warn("--plip-pdb verilmedi: PLIP'in analiz ettigi yapida ProLIF'in ayni baglari gorup gormedigi sinanmadi. "
-                 "'kayboluyor' sonuclarinin bir kismi iki aracin tanim farkindan kaynaklaniyor olabilir.")
+            warn("--plip-pdb was not given: whether ProLIF sees the same bonds in the structure PLIP analysed was not tested. "
+                 "some of the 'lost' results may come from a definition difference between the two tools.")
         cmp_df, keys = compare_with_plip(plip, occ, tab, match, a.threshold, primary, chem, baseline, u, prot)
         cmp_df.to_csv(f"{a.out}_plip_comparison.csv", index=False, float_format="%.1f")
-        occ["PLIP_te_var"] = ["evet" if (r, t) in keys else "hayir" for r, t in zip(occ["resindex"], occ["etkilesim"])]
-        show = cmp_df.drop(columns=["not", "PLIP_temas_sayisi"])
-        print("\nPLIP etkilesimlerinin MD'deki durumu:")
+        occ["present_in_PLIP"] = ["yes" if (r, t) in keys else "no" for r, t in zip(occ["resindex"], occ["interaction"])]
+        show = cmp_df.drop(columns=["note", "PLIP_contact_count"])
+        print("\nStatus of the PLIP interactions in the MD:")
         print(show.to_string(index=False, float_format=lambda x: f"{x:.1f}"))
         for r in cmp_df.itertuples():
-            if getattr(r, "not"):
-                print(f"  * {r.PLIP_kalinti} {r.PLIP_tip}: {getattr(r, 'not')}")
-        salt_res = {match(r.no, r.name, r.chain) for r in plip.itertuples() if r.plip_tip == "salt_bridge"}
-        new = occ[(occ[pcol] >= a.threshold) & (occ["PLIP_te_var"] == "hayir")].copy()
+            if getattr(r, "note"):
+                print(f"  * {r.PLIP_residue} {r.PLIP_type}: {getattr(r, 'note')}")
+        salt_res = {match(r.no, r.name, r.chain) for r in plip.itertuples() if r.plip_type == "salt_bridge"}
+        new = occ[(occ[pcol] >= a.threshold) & (occ["present_in_PLIP"] == "no")].copy()
         if not new.empty:
-            new["aciklama"] = ["PLIP bunu tuz koprusunun parcasi sayar, ayrica H-bagi yazmaz"
+            new["description"] = ["PLIP counts this as part of the salt bridge and does not also report an H-bond"
                                if (r in salt_res and t in ("HBDonor", "HBAcceptor")) else ""
-                               for r, t in zip(new["resindex"], new["etkilesim"])]
-            print(f"\nPLIP'te olmayan ama MD'de >= %{a.threshold:.0f} gorulen etkilesimler:")
-            print(new[["kalinti", "etkilesim"] + [c for c in new.columns if c.startswith("doluluk_")] + ["aciklama"]]
+                               for r, t in zip(new["resindex"], new["interaction"])]
+            print(f"\nInteractions absent from PLIP but seen in the MD at >= %{a.threshold:.0f}:")
+            print(new[["residue", "interaction"] + [c for c in new.columns if c.startswith("occupancy_")] + ["description"]]
                   .to_string(index=False, float_format=lambda x: f"{x:.1f}"))
-        counts = cmp_df["durum"].value_counts()
-        extra.append("PLIP karsilastirma ozeti: " + ", ".join(f"{k}: {v}" for k, v in counts.items()))
+        counts = cmp_df["status"].value_counts()
+        extra.append("PLIP comparison summary: " + ", ".join(f"{k}: {v}" for k, v in counts.items()))
 
     occ.drop(columns=["resindex"]).to_csv(f"{a.out}_occupancy.csv", index=False, float_format="%.1f")
-    print("\nEn sik etkilesimler:")
-    print(occ.head(15)[["kalinti", "etkilesim"] + [c for c in occ.columns if c.startswith("doluluk_")]
-                       + ["ilk_yari_%", "ikinci_yari_%"]].to_string(index=False, float_format=lambda x: f"{x:.1f}"))
+    print("\nMost frequent interactions:")
+    print(occ.head(15)[["residue", "interaction"] + [c for c in occ.columns if c.startswith("occupancy_")]
+                       + ["first_half_%", "second_half_%"]].to_string(index=False, float_format=lambda x: f"{x:.1f}"))
     plot_barcode(df, times_ns, occ, tab, a.out, primary)
     write_log(a, f"{a.out}_log.txt", extra)
-    print(f"\nYazildi: {a.out}_occupancy.csv, {a.out}_time_series.csv, {a.out}_interactions.pdf/.png, {a.out}_log.txt"
+    print(f"\nWritten: {a.out}_occupancy.csv, {a.out}_time_series.csv, {a.out}_interactions.pdf/.png, {a.out}_log.txt"
           + (f", {a.out}_plip_comparison.csv" if a.plip else ""))
     if WARNINGS:
-        print(f"\n{len(WARNINGS)} UYARI var; sonuclari kullanmadan once {a.out}_log.txt dosyasindaki listeyi oku.")
+        print(f"\n{len(WARNINGS)} WARNINGS; read the list in {a.out}_log.txt before using the results.")
     else:
-        print("\nUyari yok.")
+        print("\nNo warnings.")
 
 
 if __name__ == "__main__":

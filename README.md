@@ -20,6 +20,7 @@ problems cannot slip through unnoticed.
 - [Installation](#installation)
 - [Stage-by-stage usage](#stage-by-stage-usage)
 - [Adapting this to another project](#adapting-this-to-another-project)
+- [Table schema and backward compatibility](#table-schema-and-backward-compatibility)
 - [Design notes](#design-notes)
 - [Limitations](#limitations)
 - [License and citation](#license-and-citation)
@@ -270,6 +271,37 @@ The pieces that are genuinely generic and worth reusing anywhere: `merge_gro.py`
 `patch_topology.py`, `sync_sol_count.py`, `reorder_gro.py`, `add_waters.py`,
 `check_ligand_topology.py`, `rmsd_plateau.py`, `reconcile_triplicates.py`,
 `split_into_batches.py`.
+
+---
+
+## Table schema and backward compatibility
+
+Stages 06 pass tables to each other, so the column names are an interface:
+`interaction_occupancy.py` writes the occupancy table, and
+`residue_number_bridge.py` (and `interaction_analysis.py ref`) read it back to
+renumber it and to draw the figure. The vocabulary is:
+
+| Column | Meaning |
+|---|---|
+| `residue`, `residue_no`, `residue_name`, `chain` | the residue, as numbered in the MD topology |
+| `residue_ref`, `<ref>_no`, `<ref>_residue` | the same residue in the reference crystal numbering |
+| `interaction` | interaction type (ProLIF name) |
+| `occupancy_<criterion>_%` | fraction of frames in which the interaction is present |
+| `first_half_%`, `second_half_%` | the same, split in two, to spot drift |
+| `docked_<criterion>` | `yes`/`no` — was the interaction present in the docked pose |
+| `status`, `note` | verdict (`conserved`, `weak/transient`, `lost`, ...) and remarks |
+| `time_ns`, `frame` | time axis of the time-series table |
+| `criterion` | `prolif` or `plip` |
+
+These names used to be Turkish (`kalinti`, `etkilesim`, `doluluk_<crit>_%`, with
+`evet`/`hayir` values). **Tables written by the older versions are still read**:
+on load, the legacy column names and values are mapped onto the ones above
+(`accept_legacy()` in `residue_number_bridge.py` and `interaction_analysis.py`),
+so an MD run analysed earlier does not have to be repeated. One caveat: the
+`ref` command picks the occupancy table out of several `--table` arguments by
+looking for `occupancy` in the filename, so rename an old
+`*_doluluk.csv` to `*_occupancy.csv` (or pass it on its own) if you want it
+chosen automatically.
 
 ---
 

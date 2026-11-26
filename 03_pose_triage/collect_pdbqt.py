@@ -141,7 +141,7 @@ def read_ids(csv_paths, column=None):
 def index_pdbqt(pool: Path):
     """Index the pdbqt files in the pool under several keys."""
     exact = defaultdict(list)    # full filename (without extension)
-    stripped = defaultdict(list)  # _out vb. atilmis
+    stripped = defaultdict(list)  # _out etc. stripped
     base = defaultdict(list)      # variant suffix stripped as well
 
     files = sorted(pool.rglob("*.pdbqt"))
@@ -156,7 +156,7 @@ def index_pdbqt(pool: Path):
 def match(lig_id, exact, stripped, base):
     """Find the file(s) for an ID. Returns (files, method)."""
     for table, label in ((exact, "tam"),
-                         (stripped, "sonek-atilmis"),
+                         (stripped, "suffix-stripped"),
                          (base, "variant-group")):
         if lig_id in table:
             return table[lig_id], label
@@ -187,7 +187,7 @@ def main():
                     help="Copy nothing, only show what would happen")
     args = ap.parse_args()
 
-    # --- CSV yollarini topla ---
+    # --- collect the CSV paths ---
     csv_paths = []
     for c in args.csv:
         p = Path(c).expanduser()
@@ -209,7 +209,7 @@ def main():
 
     print(f"Reading CSV ({len(csv_paths)} files):")
     ids = read_ids(csv_paths, args.column)
-    print(f"\nToplam benzersiz ID: {len(ids)}")
+    print(f"\nTotal unique IDs: {len(ids)}")
 
     print(f"\nScanning the PDBQT pool: {pool}")
     files, exact, stripped, base = index_pdbqt(pool)
@@ -218,7 +218,7 @@ def main():
     if not files:
         sys.exit("ERROR: the pool holds no .pdbqt files.")
 
-    # --- eslestir ---
+    # --- match ---
     plan = []
     missing = []
     method_count = defaultdict(int)
@@ -275,10 +275,10 @@ def main():
         used[dest.name] = str(f)
         n_copy += 1
 
-    # --- rapor ---
-    with open(outdir / "eslestirme_raporu.csv", "w", newline="") as fh:
+    # --- report ---
+    with open(outdir / "match_report.csv", "w", newline="") as fh:
         w = csv.writer(fh, lineterminator="\n")
-        w.writerow(["csv_id", "pdbqt_dosyasi", "kaynak_yol"])
+        w.writerow(["csv_id", "pdbqt_file", "source_path"])
         for lig_id, f in plan:
             w.writerow([lig_id, f.name, str(f)])
         for m in missing:
@@ -289,11 +289,11 @@ def main():
     if n_skip:
         print(f" Skipped    : {n_skip} (already present)")
     print(f" Output     : {outdir}/")
-    print(f" Rapor      : {outdir}/eslestirme_raporu.csv")
+    print(f" Report     : {outdir}/match_report.csv")
     print(f"{'='*60}")
     print(f"\nNext step:")
     print(f"  python restore_ligands.py --poses {outdir} \\")
-    print(f"         --library <gypsum_cikti_dizini> --out ligands_fixed/")
+    print(f"         --library <gypsum_output_dir> --out ligands_fixed/")
 
 
 if __name__ == "__main__":
