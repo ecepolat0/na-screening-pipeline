@@ -1,15 +1,15 @@
 """
-PLIP XML re-docking kompleksleri -> konsensus etkilesim parmak izi (fingerprint)
+PLIP XML of re-docked complexes -> consensus interaction fingerprint
 
-Girdi : 5 wild-type + 1 H274Y mutant referans ligand/reseptor kompleksinin
-        PLIP XML raporlari (plip -f complex.pdb -x ile uretilir)
-Cikti : - reference_fingerprint_full.csv   (gozlenen tum pattern'ler, siralı)
-        - reference_fingerprint_core.json  (top500 taramasinda kullanilacak
-                                             "core" kriter seti)
-        - konsola: numaralandirma tutarlilik kontrolu + WT<->H274Y farklari
+Input  : PLIP XML reports of 5 wild-type + 1 H274Y mutant reference
+         ligand/receptor complexes (produced with plip -f complex.pdb -x)
+Output : - reference_fingerprint_full.csv   (every observed pattern, ranked)
+         - reference_fingerprint_core.json  (the "core" criterion set used in
+                                             the hit-list screen)
+         - to the console: a numbering consistency check + WT<->H274Y differences
 
-Kullanim: asagidaki COMPLEXES listesini kendi dosya/hetid/varyant
-bilgilerinizle doldurup `python3 reference_fingerprint.py` calistirin.
+Usage: fill in the COMPLEXES list below with your own file/hetid/variant
+information and run `python3 reference_fingerprint.py`.
 """
 
 from collections import defaultdict
@@ -18,14 +18,14 @@ import pandas as pd
 from plip.exchange.xml import PlipXML
 
 # ----------------------------------------------------------------------
-# 1) KENDI VERINIZLE DOLDURUN
-#    label   : okunabilir bir isim (ciktida bu gorunecek)
-#    xml     : PLIP'in ürettiği .xml dosyasinin yolu
-#    hetid   : o dosyadaki referans ligandin PLIP hetid'i (rapor.txt'de
-#              gordugunuz gibi, orn. "LNV"). Ayni dosyada birden fazla
-#              hetero-grup olabilir (CA, GOL, ACT...); script sadece
-#              belirttiginiz hetid'i secer.
-#    variant : "WT" veya "H274Y"
+# CONFIG 1) FILL IN WITH YOUR OWN DATA
+#    label   : a readable name (this is what appears in the output)
+#    xml     : path to the .xml file PLIP produced
+#    hetid   : the PLIP hetid of the reference ligand in that file (as you
+#              see it in report.txt, e.g. "LNV"). One file can hold several
+#              hetero groups (CA, GOL, ACT...); the script selects only
+#              the hetid you name.
+#    variant : "WT" or "H274Y"
 # ----------------------------------------------------------------------
 COMPLEXES = [
     {"label": "WT_1_zanamivir",   "xml": "xml/complex1.xml", "hetid": "ZMR", "variant": "WT"},
@@ -36,15 +36,15 @@ COMPLEXES = [
     {"label": "H274Y_mutant",     "xml": "xml/complex6.xml", "hetid": "XXX", "variant": "H274Y"},
 ]
 
-# Konsensus esigi: bir pattern kac WT kompleksinde gorulursen "core"
-# (top500 taramasinda aranacak kriter) sayilsin? 5/5 cok kati olabilir -
-# amodiaquine makalesi tam da bu yuzden sabit bir "hepsi ortak" filtresi
-# yerine siralama kullanmisti (bkz. Fig. 3/4). 4/5 ile baslayip
-# reference_fingerprint_full.csv'ye bakarak ayarlayabilirsiniz.
+# Consensus threshold: in how many WT complexes must a pattern be seen to
+# count as "core" (the criterion searched for in the screen)? 5/5 may be too
+# strict - this is exactly why the amodiaquine paper used a ranking instead
+# of a fixed "shared by all" filter (see its Fig. 3/4). Start at 4/5 and
+# tune it by looking at reference_fingerprint_full.csv.
 CORE_MIN_WT_COUNT = 4
 
-# H274Y mutasyon pozisyonu - restype tutarlilik kontrolunde bu pozisyon
-# haric tutulur (WT'de HIS, mutantta TYR beklenir, bu bir hata degildir).
+# The H274Y mutation position - this position is excluded from the restype
+# consistency check (HIS is expected in WT, TYR in the mutant; not an error).
 MUTATION_RESNR = 274
 
 OUTPUT_CSV = "reference_fingerprint_full.csv"
@@ -52,46 +52,46 @@ OUTPUT_JSON = "reference_fingerprint_core.json"
 
 
 # ----------------------------------------------------------------------
-# 2) XML -> BSite yukleme
+# 2) XML -> BSite loading
 # ----------------------------------------------------------------------
 def load_bsite(xml_path, target_hetid):
-    """Bir PLIP XML dosyasindan, belirtilen hetid'e sahip binding site'i
-    dondurur. Ayni dosyada CA/GOL/ACT gibi baska hetero-gruplar olsa da
-    sadece hedeflenen ligandi secer."""
+    """Returns the binding site with the given hetid from a PLIP XML file.
+    Even when the file holds other hetero groups such as CA/GOL/ACT, only the
+    targeted ligand is selected."""
     parsed = PlipXML(xml_path)
     matches = [bs for bs in parsed.bsites.values() if bs.hetid == target_hetid]
     if not matches:
         available = sorted({bs.hetid for bs in parsed.bsites.values()})
         raise ValueError(
-            f"{xml_path}: hetid='{target_hetid}' bulunamadi. "
-            f"Bu dosyadaki mevcut hetid'ler: {available}"
+            f"{xml_path}: hetid='{target_hetid}' not found. "
+            f"The hetids present in this file: {available}"
         )
     if len(matches) > 1:
         found = [bs.bsid for bs in matches]
-        print(f"  UYARI: {xml_path} icinde '{target_hetid}' icin birden "
-              f"fazla binding site var ({found}); ilki kullaniliyor.")
+        print(f"  WARNING: {xml_path} holds more than one binding "
+              f"site for '{target_hetid}' ({found}); using the first.")
     return matches[0]
 
 
 def load_all_complexes(complexes):
     loaded = []
     for c in complexes:
-        print(f"Okunuyor: {c['label']:<20s} <- {c['xml']}  (hetid={c['hetid']})")
+        print(f"Reading: {c['label']:<20s} <- {c['xml']}  (hetid={c['hetid']})")
         bsite = load_bsite(c["xml"], c["hetid"])
         loaded.append({"label": c["label"], "variant": c["variant"], "bsite": bsite})
     return loaded
 
 
 # ----------------------------------------------------------------------
-# 3) Bir binding site'tan (etkilesim_tipi, resnr) anahtarlarini cikar
+# 3) Extract (interaction_type, resnr) keys from a binding site
 # ----------------------------------------------------------------------
 def interaction_keys(bsite):
-    """{(interaction_type, resnr): restype} sozlugu dondurur.
+    """Returns a {(interaction_type, resnr): restype} dictionary.
 
-    Not: metal_complexes kasitli olarak DISARIDA birakildi. Ca2+
-    koordinasyonu, ligand farmakoforunun bir parcasi degil, ayri bir
-    yapisal kontrol konusu (bkz. onceki sohbetimiz - dogru pozun imzasi
-    ligandin bu bolgeye HIC girmemesiydi)."""
+    Note: metal_complexes are deliberately LEFT OUT. Ca2+ coordination is not
+    part of the ligand pharmacophore but a separate structural question -- for
+    this target the signature of a correct pose was that the ligand does NOT
+    enter that region at all."""
     keys = {}
 
     def add(items, itype):
@@ -109,14 +109,13 @@ def interaction_keys(bsite):
 
 
 # ----------------------------------------------------------------------
-# 4) Kalinti numaralandirma tutarlilik kontrolu
+# 4) Residue numbering consistency check
 # ----------------------------------------------------------------------
 def check_residue_numbering(loaded, mutation_resnr=MUTATION_RESNR):
-    """Ayni resnr'nin farkli komplekslerde farkli restype'a (aa) sahip
-    olup olmadigini kontrol eder - erken numaralandirma-uyumsuzlugu
-    uyarisi icin. bs_residues, sadece etkilesimde olanlari degil,
-    cebin yakinindaki TUM kalintilari icerdigi icin daha kapsamli bir
-    kontrol saglar."""
+    """Checks whether the same resnr carries a different restype (aa) in different
+    complexes - an early warning for a numbering mismatch. bs_residues covers
+    ALL residues near the pocket, not just the ones in an interaction, so it
+    gives a more thorough check."""
     resnr_to_restypes = defaultdict(set)
     resnr_to_detail = defaultdict(lambda: defaultdict(list))
     for c in loaded:
@@ -134,7 +133,7 @@ def check_residue_numbering(loaded, mutation_resnr=MUTATION_RESNR):
 
 
 # ----------------------------------------------------------------------
-# 5) Konsensus tablosunu olustur
+# 5) Build the consensus table
 # ----------------------------------------------------------------------
 def build_consensus_table(loaded):
     wt = [c for c in loaded if c["variant"] == "WT"]
@@ -177,29 +176,29 @@ def build_consensus_table(loaded):
 
 
 # ----------------------------------------------------------------------
-# 6) Ana calisma akisi
+# 6) Main workflow
 # ----------------------------------------------------------------------
 def main():
     loaded = load_all_complexes(COMPLEXES)
     n_wt = sum(1 for c in COMPLEXES if c["variant"] == "WT")
 
-    print("\nKalinti numaralandirma kontrolu...")
+    print("\nResidue numbering check...")
     problems = check_residue_numbering(loaded)
     if problems:
-        print(f"  UYARI: asagidaki pozisyonlarda komplekslerarasi restype "
-              f"farkliligi var (mutasyon pozisyonu {MUTATION_RESNR} haric - "
-              f"numaralandirma tutarsizligi olabilir, kontrol edin):")
+        print(f"  WARNING: restype differs between complexes at the "
+              f"positions below (except the mutation position {MUTATION_RESNR} - "
+              f"this may be a numbering inconsistency, please check):")
         for resnr, detail in sorted(problems.items()):
             print(f"    {resnr}: {detail}")
     else:
-        print("  Sorun yok - tum komplekslerde kalinti numaralandirmasi tutarli.")
+        print("  All good - residue numbering is consistent across all complexes.")
 
     df = build_consensus_table(loaded)
     df.to_csv(OUTPUT_CSV, index=False)
-    print(f"\nTum pattern'ler kaydedildi -> {OUTPUT_CSV}  ({len(df)} satir)")
+    print(f"\nAll patterns written -> {OUTPUT_CSV}  ({len(df)} rows)")
 
     core = df[df["is_core"]]
-    print(f"\nCore fingerprint (>= {CORE_MIN_WT_COUNT}/{n_wt} WT kompleksinde): "
+    print(f"\nCore fingerprint (in >= {CORE_MIN_WT_COUNT}/{n_wt} WT complexes): "
           f"{len(core)} pattern")
     if len(core):
         print(core[["interaction_type", "resnr", "restype", "n_wt", "in_mutant"]]
@@ -208,12 +207,12 @@ def main():
     core_records = core[["interaction_type", "resnr", "restype"]].to_dict("records")
     with open(OUTPUT_JSON, "w", encoding="utf-8") as f:
         json.dump(core_records, f, indent=2, ensure_ascii=False)
-    print(f"\nCore fingerprint top500 taramasi icin kaydedildi -> {OUTPUT_JSON}")
+    print(f"\nCore fingerprint written for the hit-list screen -> {OUTPUT_JSON}")
 
     lost_in_mutant = core[~core["in_mutant"]]
     if len(lost_in_mutant):
-        print(f"\nWT core'da olup mutantta KAYBOLAN {len(lost_in_mutant)} "
-              f"etkilesim (direnc mekanizmasi acisindan ilginc olabilir):")
+        print(f"\n{len(lost_in_mutant)} interactions present in the WT core but LOST in the "
+              f"mutant (potentially interesting for the resistance mechanism):")
         print(lost_in_mutant[["interaction_type", "resnr", "restype", "n_wt"]]
               .to_string(index=False))
 

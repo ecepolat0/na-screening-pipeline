@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
-na_consensus_merge.py -- Farkli reseptor konfigurasyonlarindaki filtre
-ciktilarini baz bilesik duzeyinde birlestirir.
+na_consensus_merge.py -- merges the filter output of different receptor
+configurations at the level of the base compound.
 
-na_consensus_filter.py'nin ürettigi CSV'leri alir, __varN eklerini kaldirip
-baz bilesik duzeyinde birlestirir, her bilesigin kac WT su konfigurasyonunda
-gectigini sayar ve mutantla karsilastirir.
+Takes the CSV files produced by na_consensus_filter.py, strips the __varN
+suffixes, merges at base-compound level, counts in how many WT water
+configurations each compound passes, and compares that against the mutant.
 
-ONEMLI: Kati kesisim (4/4) varsayilan DEGIL. Once dagilima bak, sonra esigi sec.
+IMPORTANT: a strict intersection (4/4) is NOT the default. Look at the
+distribution first, then choose the cutoff.
 
-Ornek:
+Example:
   python na_consensus_merge.py \
       --wt nowater=wt_0w.csv 1w=wt_1w.csv 2w=wt_2w.csv 4w=wt_4w.csv \
       --mutant h274y=mut.csv \
@@ -34,20 +35,20 @@ def base_id(lig_id: str) -> str:
 
 
 def parse_kv(items, what):
-    """['1w=dosya.csv', ...] -> [(etiket, yol), ...]"""
+    """['1w=file.csv', ...] -> [(label, path), ...]"""
     out = []
     for it in items:
         if "=" not in it:
-            sys.exit(f"--{what} argumani 'etiket=dosya.csv' formatinda olmali: {it}")
+            sys.exit(f"the --{what} argument must be in the form 'label=file.csv': {it}")
         label, path = it.split("=", 1)
         if not os.path.exists(path):
-            sys.exit(f"Dosya bulunamadi: {path}")
+            sys.exit(f"File not found: {path}")
         out.append((label.strip(), path))
     return out
 
 
 def load(path, use_all):
-    """CSV -> {base_id: {...ozet...}}. Sadece pass=1 satirlari (aksi belirtilmedikce)."""
+    """CSV -> {base_id: {...summary...}}. Only pass=1 rows (unless stated otherwise)."""
     with open(path, newline="") as fh:
         rows = list(csv.DictReader(fh))
     if not rows:
@@ -84,31 +85,31 @@ def num(row, key, cast=float):
 def main():
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--wt", nargs="+", required=True, metavar="ETIKET=CSV",
-                    help="Wild-type konfigurasyonlari, or. nowater=a.csv 1w=b.csv")
-    ap.add_argument("--mutant", nargs="*", default=[], metavar="ETIKET=CSV",
-                    help="Mutant (H274Y) konfigurasyon(lari). Ayri tutulur.")
+    ap.add_argument("--wt", nargs="+", required=True, metavar="LABEL=CSV",
+                    help="Wild-type configurations, e.g. nowater=a.csv 1w=b.csv")
+    ap.add_argument("--mutant", nargs="*", default=[], metavar="LABEL=CSV",
+                    help="Mutant configuration(s). Kept separate.")
     ap.add_argument("-o", "--output", default="na_cross_receptor_consensus.csv")
     ap.add_argument("--min-configs", type=int, default=None,
-                    help="Kac WT konfigurasyonunda gecmeli. Verilmezse sadece rapor.")
+                    help="In how many WT configurations a compound must pass. Report only if omitted.")
     ap.add_argument("--use-all", action="store_true",
-                    help="pass=0 satirlarini da dahil et (pass kolonunu yoksay)")
+                    help="Include pass=0 rows as well (ignore the pass column)")
     args = ap.parse_args()
 
     wt = parse_kv(args.wt, "wt")
     mut = parse_kv(args.mutant, "mutant") if args.mutant else []
 
     wt_data, mut_data = {}, {}
-    print("Okunan dosyalar")
+    print("Files read")
     print("-" * 62)
     for label, path in wt:
         d, n = load(path, args.use_all)
         wt_data[label] = d
-        print(f"  [WT]  {label:<10} {n:>5} poz  ->  {len(d):>5} baz bilesik   {os.path.basename(path)}")
+        print(f"  [WT]  {label:<10} {n:>5} poses  ->  {len(d):>5} base compounds   {os.path.basename(path)}")
     for label, path in mut:
         d, n = load(path, args.use_all)
         mut_data[label] = d
-        print(f"  [MUT] {label:<10} {n:>5} poz  ->  {len(d):>5} baz bilesik   {os.path.basename(path)}")
+        print(f"  [MUT] {label:<10} {n:>5} poses  ->  {len(d):>5} base compounds   {os.path.basename(path)}")
 
     wt_labels = [l for l, _ in wt]
     mut_labels = [l for l, _ in mut]
@@ -117,23 +118,23 @@ def main():
     all_wt = set().union(*wt_data.values()) if wt_data else set()
     all_mut = set().union(*mut_data.values()) if mut_data else set()
 
-    # --- konfigurasyon sayisi dagilimi -------------------------------------
+    # --- distribution of configuration counts --------------------------------
     per_compound = {b: [l for l in wt_labels if b in wt_data[l]] for b in all_wt}
     dist = defaultdict(int)
     for b, labs in per_compound.items():
         dist[len(labs)] += 1
 
-    print(f"\nWT konfigurasyonlarinda gecme dagilimi ({n_wt} konfigurasyon)")
+    print(f"\nDistribution of passes across WT configurations ({n_wt} configurations)")
     print("-" * 62)
-    print(f"{'kac konfig':>12}{'bilesik':>10}{'kumulatif (>=)':>18}")
+    print(f"{'configs':>12}{'compounds':>10}{'cumulative (>=)':>18}")
     cum = 0
     for k in range(n_wt, 0, -1):
         cum += dist.get(k, 0)
         print(f"{k:>12}{dist.get(k,0):>10}{cum:>18}")
 
-    # --- konfigurasyon ciftleri arasi Jaccard ------------------------------
+    # --- Jaccard between configuration pairs -------------------------------
     if n_wt > 1:
-        print(f"\nKonfigurasyonlar arasi ortusme (Jaccard)")
+        print(f"\nOverlap between configurations (Jaccard)")
         print("-" * 62)
         print("".ljust(11) + "".join(f"{l:>10}" for l in wt_labels))
         for a in wt_labels:
@@ -144,7 +145,7 @@ def main():
                 line += f"{j:>10.2f}"
             print(line)
 
-    # --- cikti tablosu ------------------------------------------------------
+    # --- output table -------------------------------------------------------
     header = (
         ["base_id", "n_wt_configs", "wt_configs", "missing_configs"]
         + [f"score_{l}" for l in wt_labels]
@@ -215,23 +216,23 @@ def main():
         for _, _, rec in kept:
             w.writerow(rec)
 
-    # --- direnc siniflari ---------------------------------------------------
+    # --- resistance classes -------------------------------------------------
     if mut_labels:
         ci = header.index("resistance_class")
         counts = defaultdict(int)
         for _, _, rec in kept:
             counts[rec[ci]] += 1
-        print(f"\nDirenc siniflari (min_configs={args.min_configs})")
+        print(f"\nResistance classes (min_configs={args.min_configs})")
         print("-" * 62)
         for k in ("SHARED", "WT_ONLY", "MUTANT_ONLY"):
             print(f"  {k:<14}{counts.get(k,0):>6}")
-        print("\n  SHARED      : hem WT hem H274Y -- direnc-dayanikli, oncelikli")
-        print("  WT_ONLY     : mutasyonla kaybediliyor -- direnc-hassas")
-        print("  MUTANT_ONLY : mutant cebe ozgu -- ayri incelemeye deger")
+        print("\n  SHARED      : both WT and H274Y -- resistance-robust, highest priority")
+        print("  WT_ONLY     : lost on mutation -- resistance-sensitive")
+        print("  MUTANT_ONLY : specific to the mutant pocket -- worth looking at separately")
 
     if args.min_configs is not None:
-        print(f"\n>= {args.min_configs} konfigurasyon filtresi: {len(kept)} bilesik")
-    print(f"Cikti: {args.output}  ({len(kept)} satir)")
+        print(f"\n>= {args.min_configs} configuration filter: {len(kept)} compounds")
+    print(f"Output: {args.output}  ({len(kept)} rows)")
 
 
 if __name__ == "__main__":

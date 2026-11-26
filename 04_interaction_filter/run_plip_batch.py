@@ -2,34 +2,35 @@
 """
 run_plip_batch.py  (v2)
 
-Kompleks PDB klasorundeki her receptor+ligand dosyasi icin PLIP'i AYRI AYRI
-(izole subprocess) calistirip XML rapor uretir.
+Runs PLIP SEPARATELY (in an isolated subprocess) for every receptor+ligand
+file in a complex-PDB directory and produces an XML report for each.
 
-v1'DEKI KRITIK HATA:
-    PLIP tek girdi modunda ('-f dosya.pdb -o klasor -x') XML'i
-    <klasor>/report.xml olarak yazar; dosya adina gore ISIMLENDIRMEZ.
-    v1 ise <klasor>/<stem>_report.xml bekliyordu. Sonuc:
-      - 500 dosyanin hepsi ayni report.xml'i uzerine yazardi (tek rapor kalirdi),
-      - beklenen dosya hic olusmadigi icin hepsi "HATA" olarak isaretlenirdi,
-      - --jobs > 1 ile ayni dosyaya paralel yazma yarisi olurdu.
-    v2 her kompleks icin AYRI bir alt klasore yazdirir, sonra XML'i
-    <out-dir>/<stem>_report.xml adiyla tasir. Boylece hem cakisma olmaz hem de
-    reference_fingerprint.py'nin bekledigi isimlendirme korunur.
+THE CRITICAL BUG IN v1:
+    In single-input mode ('-f file.pdb -o dir -x') PLIP writes the XML as
+    <dir>/report.xml; it does NOT NAME IT after the input file.
+    v1 expected <dir>/<stem>_report.xml. The result:
+      - all 500 files overwrote the same report.xml (one report survived),
+      - since the expected file never appeared, every file was marked "ERROR",
+      - with --jobs > 1 there was a parallel write race on the same file.
+    v2 writes each complex into a SEPARATE subdirectory, then moves the XML to
+    <out-dir>/<stem>_report.xml. That avoids the clash and keeps the naming
+    reference_fingerprint.py expects.
 
-DIGER v2 EKLERI:
-  - subprocess'e --timeout (patolojik bir molekulde takilma korumasi).
-  - SESSIZ BASARISIZLIK KONTROLU: PLIP returncode 0 dondurup ligandi hic
-    tespit etmemis olabilir (bos rapor). XML parse edilip ligand binding
-    site'i ve etkilesim sayisi dogrulaniyor.
-  - Kompozit ligand uyarisi: PLIP yakin duran HETATM'leri birlestirebilir
-    (orn. Ca2+ + LIG -> 'CA-LIG'). Bu durum raporlanir; gerekirse
-    --plip-arg --breakcomposite ile ayirabilirsin.
-  - Tum sonuclar (basarili + basarisiz) bir QC CSV'sine yazilir.
-  - Paralellik ProcessPool yerine ThreadPool: is zaten subprocess'te, thread
-    yeterli ve daha az bellek kullaniyor.
-  - --limit ile pilot kosusu.
+OTHER v2 ADDITIONS:
+  - --timeout on the subprocess (protection against hanging on a pathological
+    molecule).
+  - SILENT-FAILURE CHECK: PLIP can return code 0 while having detected no
+    ligand at all (an empty report). The XML is parsed and the ligand binding
+    site and interaction count are verified.
+  - Composite ligand warning: PLIP may merge HETATMs that sit close together
+    (e.g. Ca2+ + LIG -> 'CA-LIG'). This is reported; if needed you can split
+    them with --plip-arg --breakcomposite.
+  - All results (successful + failed) are written to a QC CSV.
+  - Parallelism uses a ThreadPool rather than a ProcessPool: the work happens
+    in a subprocess anyway, so threads are enough and use less memory.
+  - --limit for a pilot run.
 
-Kullanim:
+Usage:
     python run_plip_batch.py --in-dir top500_complex_pdb --out-dir top500_plip_out --limit 5
     python run_plip_batch.py --in-dir top500_complex_pdb --out-dir top500_plip_out --jobs 4
 """
@@ -46,13 +47,13 @@ from pathlib import Path
 
 def inspect_xml(xml_path: Path, resname: str):
     """
-    XML'de ligand binding site'ini arar.
-    Doner: (site_sayisi, etkilesim_sayisi, kompozit_isimler, tum_hetid'ler)
+    Looks for the ligand binding site in the XML.
+    Returns: (n_sites, n_interactions, composite_names, all_hetids)
     """
     try:
         root = ET.parse(str(xml_path)).getroot()
     except ET.ParseError as e:
-        return 0, 0, [], [], f"XML parse hatasi: {e}"
+        return 0, 0, [], [], f"XML parse error: {e}"
 
     n_sites = n_inter = 0
     composites, all_hetids = [], []
@@ -91,12 +92,12 @@ def run_plip_one(pdb_path: Path, out_dir: Path, extra_args, timeout: int, resnam
         return row
     except FileNotFoundError:
         shutil.rmtree(work_dir, ignore_errors=True)
-        row["error"] = "'plip' komutu bulunamadi (PATH?)"
+        row["error"] = "the 'plip' command was not found (PATH?)"
         return row
 
     xmls = sorted(work_dir.glob("*.xml"))
     if not xmls:
-        err = (res.stderr.strip() or res.stdout.strip() or "XML uretilmedi")
+        err = (res.stderr.strip() or res.stdout.strip() or "no XML was produced")
         row["error"] = err.splitlines()[-1][:300]
         shutil.rmtree(work_dir, ignore_errors=True)
         return row
@@ -113,25 +114,25 @@ def run_plip_one(pdb_path: Path, out_dir: Path, extra_args, timeout: int, resnam
     if parse_err:
         row["error"] = parse_err
     elif n_sites == 0:
-        row["error"] = f"'{resname}' binding site XML'de yok (ligand tespit edilmedi)"
+        row["error"] = f"the '{resname}' binding site is not in the XML (no ligand detected)"
     elif n_inter == 0:
-        row["error"] = "binding site var ama hic etkilesim yok"
+        row["error"] = "there is a binding site but no interactions at all"
     row["ok"] = res.returncode == 0 and n_sites > 0 and n_inter > 0
     return row
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Kompleksler icin izole PLIP calistirma")
-    ap.add_argument("--in-dir", required=True, help="merge_receptor_ligand.py cikti klasoru")
-    ap.add_argument("--out-dir", default="top500_plip_out", help="XML rapor cikti klasoru")
-    ap.add_argument("--jobs", type=int, default=1, help="Paralel is sayisi (varsayilan: 1)")
-    ap.add_argument("--timeout", type=int, default=600, help="Dosya basina saniye limiti")
-    ap.add_argument("--resname", default="LIG", help="Ligand residue adi (varsayilan: LIG)")
-    ap.add_argument("--limit", type=int, default=0, help="Sadece ilk N kompleksi isle (pilot)")
+    ap = argparse.ArgumentParser(description="Isolated PLIP runs for a set of complexes")
+    ap.add_argument("--in-dir", required=True, help="output directory of merge_receptor_ligand.py")
+    ap.add_argument("--out-dir", default="top500_plip_out", help="XML report output directory")
+    ap.add_argument("--jobs", type=int, default=1, help="number of parallel jobs (default: 1)")
+    ap.add_argument("--timeout", type=int, default=600, help="per-file time limit in seconds")
+    ap.add_argument("--resname", default="LIG", help="ligand residue name (default: LIG)")
+    ap.add_argument("--limit", type=int, default=0, help="process only the first N complexes (pilot)")
     ap.add_argument("--plip-arg", action="append", default=[],
-                    help="PLIP'e ek argüman, tekrarlanabilir (orn. --plip-arg --breakcomposite)")
+                    help="extra argument for PLIP, repeatable (e.g. --plip-arg --breakcomposite)")
     ap.add_argument("--results-csv", default="plip_results.csv",
-                    help="Tum dosyalar icin QC tablosu")
+                    help="QC table for all files")
     args = ap.parse_args()
 
     in_dir, out_dir = Path(args.in_dir), Path(args.out_dir)
@@ -139,10 +140,10 @@ def main():
 
     pdb_files = sorted(p for p in in_dir.glob("*.pdb"))
     if not pdb_files:
-        sys.exit(f"[HATA] {in_dir} icinde .pdb dosyasi yok")
+        sys.exit(f"[ERROR] there is no .pdb file in {in_dir}")
     if args.limit:
         pdb_files = pdb_files[:args.limit]
-        print(f"[PILOT] sadece ilk {len(pdb_files)} kompleks islenecek")
+        print(f"[PILOT] only the first {len(pdb_files)} complexes will be processed")
 
     rows = []
 
@@ -157,14 +158,14 @@ def main():
                 rows.append(row)
                 print(f"[{i}/{len(pdb_files)}] {row['complex']}: "
                       f"{'OK' if row['ok'] else 'HATA'} "
-                      f"({row['n_sites']} site, {row['n_interactions']} etkilesim)")
+                      f"({row['n_sites']} sites, {row['n_interactions']} interactions)")
     else:
         for i, p in enumerate(pdb_files, 1):
             row = _work(p)
             rows.append(row)
             print(f"[{i}/{len(pdb_files)}] {row['complex']}: "
                   f"{'OK' if row['ok'] else 'HATA'} "
-                  f"({row['n_sites']} site, {row['n_interactions']} etkilesim)")
+                  f"({row['n_sites']} sites, {row['n_interactions']} interactions)")
 
     rows.sort(key=lambda r: r["complex"])
     with open(args.results_csv, "w", newline="") as f:
@@ -174,22 +175,22 @@ def main():
 
     n_ok = sum(1 for r in rows if r["ok"])
     n_comp = sum(1 for r in rows if r["composite"])
-    print(f"\n{n_ok}/{len(rows)} basarili.  QC tablosu -> {args.results_csv}")
+    print(f"\n{n_ok}/{len(rows)} succeeded.  QC table -> {args.results_csv}")
     if n_ok < len(rows):
-        print("Basarisiz ornekler:")
+        print("Examples of failures:")
         for r in rows:
             if not r["ok"]:
                 print(f"  {r['complex']}: {r['error']}")
                 if sum(1 for x in rows if not x["ok"]) > 10:
                     break
     if n_comp:
-        print(f"\n[UYARI] {n_comp} komplekste ligand KOMPOZIT olarak raporlandi "
-              "(PLIP yakin HETATM'leri birlestirdi).")
-        print("        Fingerprint'i bozar; '--plip-arg --breakcomposite' ile tekrar dene.")
+        print(f"\n[WARNING] in {n_comp} complexes the ligand was reported as COMPOSITE "
+              "(PLIP merged nearby HETATMs).")
+        print("        That breaks the fingerprint; retry with '--plip-arg --breakcomposite'.")
     if rows and rows[0]["other_ligands"]:
-        print(f"\n[BILGI] XML'de baska binding site'lar da var: {rows[0]['other_ligands']}")
-        print("        reference_fingerprint.py bunlari ELEMELI "
-              f"(sadece hetid == '{args.resname}').")
+        print(f"\n[INFO] the XML also holds other binding sites: {rows[0]['other_ligands']}")
+        print("        reference_fingerprint.py MUST filter these out "
+              f"(only hetid == '{args.resname}').")
 
 
 if __name__ == "__main__":

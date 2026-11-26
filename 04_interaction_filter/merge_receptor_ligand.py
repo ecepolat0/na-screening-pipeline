@@ -1,40 +1,40 @@
 #!/usr/bin/env python3
 """
-merge_receptor_ligand.py  (v2 - metin tabanli)
+merge_receptor_ligand.py  (v2 - text based)
 
-Docking'de kullanilan receptor PDB'sini, ligand PDB klasorundeki her dosyayla
-tek bir kompleks PDB dosyasinda birlestirir. PLIP receptor + ligandi AYNI
-dosyada, ligandi HETATM olarak gormek ister.
+Merges the receptor PDB used for docking with every file in a ligand PDB
+directory into a single complex PDB. PLIP wants the receptor and the ligand in
+the SAME file, with the ligand as HETATM.
 
-v1'DEN FARKI (ve NEDEN):
-  1) Biopython PDBParser/PDBIO round-trip'i TAMAMEN kaldirildi.
-     - PDBParser ayni residue icinde AYNI ISIMDE iki atom gorurse ikincisini
-       SESSIZCE ATIYOR (QUIET=True ile uyari da gormuyorsun). Obabel/Meeko
-       ciktilarinda tekrar eden atom adlari mumkun -> ligandtan atom kaybi.
-     - PDBIO CONECT kayitlarini YAZMIYOR. CONECT olmadan OpenBabel (PLIP'in
-       okuyucusu) ligand baglarini mesafeden tahmin eder; dogal urunlerdeki
-       gergin halkalar / alisilmadik valanslarda bag derecesi ve aromatiklik
-       yanlis cikabilir -> pi-stacking, salt bridge, H-bond donor/acceptor
-       atamalari bozulur.
-  2) Element tahmini duzeltildi. v1'deki
+HOW IT DIFFERS FROM v1 (and WHY):
+  1) The Biopython PDBParser/PDBIO round-trip was removed ENTIRELY.
+     - If PDBParser sees two atoms with the SAME NAME in one residue, it
+       SILENTLY DROPS the second one (with QUIET=True you do not even get a
+       warning). Repeated atom names do occur in Obabel/Meeko output -> atoms
+       lost from the ligand.
+     - PDBIO DOES NOT WRITE CONECT records. Without CONECT, OpenBabel (the
+       reader PLIP uses) guesses ligand bonds from distances; for strained
+       rings and unusual valences in natural products the bond order and
+       aromaticity can come out wrong -> pi-stacking, salt bridge and H-bond
+       donor/acceptor assignments get corrupted.
+  2) Element guessing was fixed. The v1 expression
         "".join(c for c in name if c.isalpha())[:1]
-     Cl -> C, Br -> B (bor!), Se -> S yapiyordu. Halojenli dogal urunlerde
-     halojen bagi tespiti tamamen kaybolurdu. Artik once PDB'nin 77-78.
-     kolonundaki element alani okunuyor, yoksa iki harfli element tablosuyla
-     tahmin ediliyor ve uyari basiliyor.
-  3) Chain ID cakismasi artik sadece uyari degil: bos bir chain ID otomatik
-     seciliyor (v1'de receptor'de Z varsa 500 dosyanin hepsi patlardi).
-  4) Receptor bir KEZ isleniyor, her ligand icin deepcopy yok -> cok daha hizli.
-  5) --limit ile once kucuk bir pilot kosusu yapabilirsin.
+     turned Cl -> C, Br -> B (boron!), Se -> S. In halogenated natural products
+     halogen-bond detection disappeared completely. Now the element field in
+     columns 77-78 of the PDB is read first, and only if it is empty is the
+     element guessed from a two-letter element table, with a warning.
+  3) A chain ID clash is no longer just a warning: a free chain ID is picked
+     automatically (in v1, if the receptor used Z, all 500 files failed).
+  4) The receptor is processed ONCE, with no deepcopy per ligand -> much faster.
+  5) --limit lets you do a small pilot run first.
 
-DIKKAT: --receptor olarak docking'de FIILEN kullanilan receptor'u ver. Bu
-top500 duzeltilmis (Ca2+ iceren) receptor'le yapilan re-docking'den geliyorsa
-o dosyayi ver; yoksa Ca2+ koordinasyon kalintilari (Asp293, Gly297, Asp324,
-Gly345, Asn347) yanlis degerlendirilir. Ayrica PLIP ciktisinda gorecegin
-residue NUMARALARI bu dosyanin numaralandirmasidir (3TI-serisi vs 6G01/5NWE
-+1 kaymasi burada belirlenir).
+CAUTION: pass the receptor that was ACTUALLY used for docking. If the hit list
+comes from a re-docking against a corrected receptor (one that includes Ca2+),
+pass that file; otherwise the Ca2+ coordinating residues are evaluated wrongly.
+Also note that the residue NUMBERS you see in the PLIP output are the numbering
+of this file (this is where any offset between crystal structures is decided).
 
-Kullanim:
+Usage:
     python merge_receptor_ligand.py --receptor receptor.pdb \
         --ligand-dir top500_pdb --out-dir top500_complex_pdb --limit 5
     python merge_receptor_ligand.py --receptor receptor.pdb \
@@ -69,8 +69,8 @@ def _serial(line: str):
 
 def guess_element(name_field: str) -> str:
     """
-    PDB konvansiyonu: tek harfli elementlerde atom adi 14. kolondan baslar
-    (13. kolon bos). Iki harfli elementler 13-14. kolonu doldurur.
+    PDB convention: for single-letter elements the atom name starts in column 14
+    (column 13 is blank). Two-letter elements fill columns 13-14.
     """
     if name_field[:1] == " ":
         letters = "".join(c for c in name_field if c.isalpha())
@@ -83,7 +83,7 @@ def guess_element(name_field: str) -> str:
 
 
 def read_pdb(path: Path):
-    """ATOM/HETATM/TER ve CONECT satirlarini ayri ayri dondurur."""
+    """Returns the ATOM/HETATM/TER and the CONECT lines separately."""
     atom_lines, conect_lines = [], []
     n_models = 0
     for raw in path.read_text(errors="replace").splitlines():
@@ -98,7 +98,7 @@ def read_pdb(path: Path):
 
 
 def renumber(lines, start=1):
-    """Serial numaralarini bastan sona sirali yeniden atar, eski->yeni map dondurur."""
+    """Renumbers the serials sequentially from the start, returns an old->new map."""
     out, mapping = [], {}
     serial = start
     for line in lines:
@@ -112,7 +112,7 @@ def renumber(lines, start=1):
 
 
 def remap_conect(conect_lines, mapping):
-    """CONECT kayitlarindaki serial'leri yeni numaralara cevirir."""
+    """Translates the serials in the CONECT records to the new numbers."""
     out = []
     for line in conect_lines:
         nums, ok = [], True
@@ -136,9 +136,9 @@ def remap_conect(conect_lines, mapping):
 
 def build_ligand_block(lig_atom_lines, start_serial, chain_id, resname, resseq=1):
     """
-    Ligand ATOM/HETATM satirlarini kolon kolon yeniden yazar:
-    record -> HETATM, resname -> LIG, chain -> Z, resseq -> 1, altloc -> bos.
-    Atom adi, koordinat, occupancy/B-factor ve element KORUNUR.
+    Rewrites the ligand ATOM/HETATM lines column by column:
+    record -> HETATM, resname -> LIG, chain -> Z, resseq -> 1, altloc -> blank.
+    The atom name, coordinates, occupancy/B-factor and element are PRESERVED.
     """
     out, mapping, guessed = [], {}, []
     serial = start_serial
@@ -153,7 +153,7 @@ def build_ligand_block(lig_atom_lines, start_serial, chain_id, resname, resseq=1
             guessed.append((name.strip(), element))
         coords = line[30:54]
         if not coords.strip():
-            raise ValueError(f"koordinat alani bos: {line[:30]!r}")
+            raise ValueError(f"the coordinate field is empty: {line[:30]!r}")
         occ_b = line[54:66]
         if not occ_b.strip():
             occ_b = "  1.00  0.00"
@@ -168,10 +168,10 @@ def build_ligand_block(lig_atom_lines, start_serial, chain_id, resname, resseq=1
             + " "
             + chain_id
             + f"{resseq:>4}"
-            + "    "                   # icode + 3 bosluk
+            + "    "                   # icode + 3 spaces
             + coords
             + occ_b
-            + " " * 10                 # segid alani
+            + " " * 10                 # segid field
             + f"{element.upper():>2}"
             + "  "                     # charge
         )
@@ -184,28 +184,28 @@ def build_ligand_block(lig_atom_lines, start_serial, chain_id, resname, resseq=1
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Receptor + ligand PDB'lerini PLIP icin tek dosyada birlestirir")
-    ap.add_argument("--receptor", required=True, help="Docking'de kullanilan receptor PDB")
-    ap.add_argument("--ligand-dir", required=True, help="Ligand PDB klasoru")
-    ap.add_argument("--out-dir", default="top500_complex_pdb", help="Kompleks PDB cikti klasoru")
-    ap.add_argument("--resname", default=LIGAND_RESNAME, help="Ligand residue adi (varsayilan: LIG)")
-    ap.add_argument("--chain-id", default=None, help="Ligand chain ID (varsayilan: bos olan ilki)")
-    ap.add_argument("--limit", type=int, default=0, help="Sadece ilk N ligandi isle (pilot icin)")
+        description="Merges receptor and ligand PDBs into a single file for PLIP")
+    ap.add_argument("--receptor", required=True, help="the receptor PDB used for docking")
+    ap.add_argument("--ligand-dir", required=True, help="ligand PDB directory")
+    ap.add_argument("--out-dir", default="top500_complex_pdb", help="complex PDB output directory")
+    ap.add_argument("--resname", default=LIGAND_RESNAME, help="ligand residue name (default: LIG)")
+    ap.add_argument("--chain-id", default=None, help="ligand chain ID (default: the first free one)")
+    ap.add_argument("--limit", type=int, default=0, help="process only the first N ligands (for a pilot)")
     args = ap.parse_args()
 
     receptor_path = Path(args.receptor)
     if not receptor_path.is_file():
-        sys.exit(f"[HATA] receptor bulunamadi: {receptor_path}")
+        sys.exit(f"[ERROR] receptor not found: {receptor_path}")
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # --- receptor'u BIR KEZ hazirla ---
+    # --- prepare the receptor ONCE ---
     rec_atoms, rec_conects, n_models = read_pdb(receptor_path)
     if not rec_atoms:
-        sys.exit(f"[HATA] {receptor_path} icinde ATOM/HETATM satiri yok")
+        sys.exit(f"[ERROR] there is no ATOM/HETATM line in {receptor_path}")
     if n_models > 1:
-        print(f"[UYARI] receptor'de {n_models} MODEL var; hepsi tek modelde birlesecek")
+        print(f"[WARNING] the receptor has {n_models} MODELs; they will be merged into one")
 
     rec_lines, rec_map, next_serial = renumber(rec_atoms, start=1)
     rec_conect_lines = remap_conect(rec_conects, rec_map)
@@ -214,31 +214,31 @@ def main():
     if args.chain_id:
         chain_id = args.chain_id
         if chain_id in used_chains:
-            sys.exit(f"[HATA] '{chain_id}' chain'i receptor'de zaten kullanilmis")
+            sys.exit(f"[ERROR] chain '{chain_id}' is already used in the receptor")
     else:
         free = [c for c in PREFERRED_CHAIN_IDS if c not in used_chains]
         if not free:
-            sys.exit("[HATA] bos chain ID bulunamadi, --chain-id ile elle ver")
+            sys.exit("[ERROR] no free chain ID found, set one by hand with --chain-id")
         chain_id = free[0]
 
     n_het = sum(1 for ln in rec_lines if ln.startswith("HETATM"))
-    print(f"Receptor: {len(rec_lines)} satir, {n_het} HETATM, chain'ler={sorted(used_chains)}")
+    print(f"Receptor: {len(rec_lines)} lines, {n_het} HETATM, chains={sorted(used_chains)}")
     print(f"Ligand chain ID = '{chain_id}', resname = '{args.resname}'")
     if n_het:
         het_names = sorted({ln[17:20].strip() for ln in rec_lines if ln.startswith("HETATM")})
-        print(f"  receptor HETATM turleri: {het_names}")
-        print("  -> PLIP bunlarin bir kismini AYRI ligand olarak raporlayabilir "
-              f"(ozellikle metal iyonlari). XML'de '{args.resname}' binding site'ini sec.")
+        print(f"  receptor HETATM types: {het_names}")
+        print("  -> PLIP may report some of these as a SEPARATE ligand "
+              f"(metal ions in particular). Select the '{args.resname}' binding site in the XML.")
 
     receptor_block = "\n".join(ln.rstrip() for ln in rec_lines)
 
-    # --- ligandlar ---
+    # --- ligands ---
     ligand_files = sorted(Path(args.ligand_dir).glob("*.pdb"))
     if not ligand_files:
-        sys.exit(f"[HATA] {args.ligand_dir} icinde .pdb dosyasi yok")
+        sys.exit(f"[ERROR] there is no .pdb file in {args.ligand_dir}")
     if args.limit:
         ligand_files = ligand_files[:args.limit]
-        print(f"[PILOT] sadece ilk {len(ligand_files)} ligand islenecek")
+        print(f"[PILOT] only the first {len(ligand_files)} ligands will be processed")
 
     n_ok = n_fail = 0
     no_conect, guessed_any = [], set()
@@ -248,7 +248,7 @@ def main():
             lig_atoms, lig_conects, _ = read_pdb(lig_path)
             lig_atoms = [ln for ln in lig_atoms if not ln.startswith("TER")]
             if not lig_atoms:
-                raise ValueError("atom bulunamadi")
+                raise ValueError("no atoms found")
 
             lig_block, lig_map, _, guessed = build_ligand_block(
                 lig_atoms, next_serial, chain_id, args.resname)
@@ -270,23 +270,23 @@ def main():
             out_path.write_text("\n".join(body) + "\n")
             n_ok += 1
         except Exception as e:
-            print(f"[HATA] {lig_path.name}: {e}")
+            print(f"[ERROR] {lig_path.name}: {e}")
             n_fail += 1
 
-    print(f"\n{n_ok} kompleks olusturuldu, {n_fail} basarisiz.")
-    print(f"Cikti klasoru: {out_dir}")
+    print(f"\n{n_ok} complexes created, {n_fail} failed.")
+    print(f"Output directory: {out_dir}")
     if no_conect:
-        print(f"\n[UYARI] {len(no_conect)} ligandda CONECT kaydi YOK "
-              f"(orn. {no_conect[:3]}). OpenBabel baglari mesafeden tahmin edecek; "
-              "dogal urunlerde bag derecesi/aromatiklik hatasi riski var.")
-        print("        Cozum: ligand PDB'lerini 'obabel -ipdbqt x.pdbqt -opdb -O x.pdb' "
-              "ile uretirken CONECT'in yazildigini dogrula.")
+        print(f"\n[WARNING] {len(no_conect)} ligands have NO CONECT records "
+              f"(e.g. {no_conect[:3]}). OpenBabel will guess the bonds from distances; "
+              "for natural products there is a risk of bond-order/aromaticity errors.")
+        print("        Fix: when producing the ligand PDBs with 'obabel -ipdbqt x.pdbqt -opdb -O x.pdb' "
+              "verify that CONECT is written.")
     if guessed_any:
-        print(f"\n[UYARI] {len(guessed_any)} atom adinda element kolonu (77-78) bostu, "
-              "tahmin edildi:")
+        print(f"\n[WARNING] for {len(guessed_any)} atom names the element column (77-78) was empty, "
+              "so it was guessed:")
         for nm, el in sorted(guessed_any)[:15]:
             print(f"        {nm!r} -> {el}")
-        print("        Halojen/kukurt iceren molekullerde bunu MUTLAKA gozle dogrula.")
+        print("        For molecules containing halogens/sulfur you MUST verify this by eye.")
 
 
 if __name__ == "__main__":
