@@ -173,38 +173,42 @@ with open("lig_xtal.pdb", "w") as f:
 with open("ca_xtal.pdb", "w") as f:
     f.writelines(ca)
 
-print(f"protein atomu      : {len(prot)}")
-print(f"ligand agir atom   : {len(lig_l)}   <- EEW 22, G39 20 OLMALI")
-print(f"cep suyu (<= {cut} A): {len(wat)}")
-print(f"Ca2+               : {len(ca)}    <- 2 OLMALI")
+print(f"protein atoms      : {len(prot)}")
+print(f"ligand heavy atoms : {len(lig_l)}   <- MUST BE EEW 22, G39 20")
+print(f"pocket water (<= {cut} A): {len(wat)}")
+print(f"Ca2+               : {len(ca)}    <- MUST BE 2")
 PYEOF
 
 python tools/split_xtal.py raw/$PDB.pdb $LIG A 5.0
 
-#   KONTROL: ligand agir atom ve Ca sayilari yukaridaki gibi olmali.
-#   Cep suyu sayisi tipik olarak 5-20 arasi. 0 cikarsa mesafeyi buyut.
+#   CHECK: the ligand heavy atom and Ca counts must be as stated above.
+#   The pocket water count is typically 5-20. If it comes out 0, increase the
+#   distance.
 
 
 # =============================================================================
-# BOLUM 1 - LIGAND: DOGRU PROTONASYON + PARAMETRELER   (2-5 dakika)
+# SECTION 1 - LIGAND: CORRECT PROTONATION + PARAMETERS   (2-5 minutes)
 # =============================================================================
-# NEDEN SABLON: kristal PDB'de hidrojen ve bag derecesi YOKTUR. Otomatik H
-# ekleyen araclar (OpenBabel, Avogadro, -nc ile antechamber) protonu net
-# yuku koruyarak YANLIS atoma koyabilir; onceki hata tam olarak buydu.
-# Burada bag dereceleri + formal yukler SMILES'tan, koordinatlar kristalden.
+# WHY A TEMPLATE: a crystal PDB contains NO hydrogens and no bond orders. Tools
+# that add H automatically (OpenBabel, Avogadro, antechamber with -nc) can put
+# the proton on the WRONG atom while still conserving the net charge; that was
+# exactly the previous error.
+# Here the bond orders + formal charges come from the SMILES, the coordinates
+# from the crystal.
 #   EEW: CCC(CC)OC1C=C(CC([NH3+])C1NC(C)=O)P(=O)([O-])OC
 #   G39: CCC(CC)OC1C=C(CC([NH3+])C1NC(C)=O)C(=O)[O-]
-# Stereo SMILES'ta YOK, bilerek: stereo kristal koordinatlarindan okunuyor.
+# Stereochemistry is deliberately ABSENT from the SMILES: it is read from the
+# crystal coordinates.
 
 # ---------------------------------------------------------------- [1.1]
 # PYTHON: tools/protonate_lig.py
-#   girdi : lig_xtal.pdb
-#   cikti : lig_H.mol (hidrojenli, kristal pozunda), lig_charge.txt
+#   input  : lig_xtal.pdb
+#   output : lig_H.mol (with hydrogens, in the crystal pose), lig_charge.txt
 cat > tools/protonate_lig.py << 'PYEOF'
 #!/usr/bin/env python3
-"""Kristal ligandina dogru protonasyonu SMILES sablonundan atar.
+"""Assigns the correct protonation to the crystal ligand from a SMILES template.
 
-kullanim: protonate_lig.py EEW|G39
+usage: protonate_lig.py EEW|G39
 """
 import sys
 from rdkit import Chem
@@ -220,10 +224,10 @@ if len(sys.argv) != 2 or sys.argv[1] not in PROTOMER:
 tmpl = Chem.MolFromSmiles(PROTOMER[sys.argv[1]])
 xtal = Chem.MolFromPDBFile("lig_xtal.pdb", removeHs=True)
 if xtal is None:
-    sys.exit("DUR: lig_xtal.pdb okunamadi.")
+    sys.exit("STOP: could not read lig_xtal.pdb.")
 if xtal.GetNumAtoms() != tmpl.GetNumAtoms():
-    sys.exit(f"DUR: agir atom sayisi uyusmuyor: kristal {xtal.GetNumAtoms()} "
-             f"/ sablon {tmpl.GetNumAtoms()}")
+    sys.exit(f"STOP: heavy atom count mismatch: crystal {xtal.GetNumAtoms()} "
+             f"/ template {tmpl.GetNumAtoms()}")
 
 mol = AllChem.AssignBondOrdersFromTemplate(tmpl, xtal)
 Chem.AssignStereochemistryFrom3D(mol)
@@ -234,10 +238,10 @@ with open("lig_charge.txt", "w") as f:
     f.write(f"{q}\n")
 
 nH = sum(a.GetSymbol() == "H" for a in molH.GetAtoms())
-print(f"kristalden okunan yapi : {Chem.MolToSmiles(mol)}")
-print(f"net formal yuk         : {q:+d}   <- 0 OLMALI")
-print(f"hidrojen sayisi        : {nH}   <- EEW 27, G39 24 OLMALI")
-print("--- N / O / P atomlari ---")
+print(f"structure from crystal : {Chem.MolToSmiles(mol)}")
+print(f"net formal charge      : {q:+d}   <- MUST BE 0")
+print(f"hydrogen count         : {nH}   <- MUST BE EEW 27, G39 24")
+print("--- N / O / P atoms ---")
 for a in molH.GetAtoms():
     if a.GetSymbol() in ("N", "O", "P"):
         h = sum(n.GetSymbol() == "H" for n in a.GetNeighbors())
@@ -245,35 +249,38 @@ for a in molH.GetAtoms():
                             if n.GetSymbol() != "H"))
         flag = ""
         if a.GetSymbol() == "O" and h > 0:
-            flag = "  <- !!! O uzerinde H VAR, OLMAMALI"
-        print(f"  {a.GetSymbol()}{a.GetIdx()+1:<3} yuk={a.GetFormalCharge():+d}  "
-              f"H={h}  agir komsu={hv}{flag}")
+            flag = "  <- !!! H ON AN O, MUST NOT HAPPEN"
+        print(f"  {a.GetSymbol()}{a.GetIdx()+1:<3} q={a.GetFormalCharge():+d}  "
+              f"H={h}  heavy nb={hv}{flag}")
 PYEOF
 
 python tools/protonate_lig.py $LIG
 
-#   KONTROL (ASIL HATA BURADA YAKALANIR):
-#     N (agir komsu=C)        : yuk=+1  H=3     <- serbest amin, NH3+
-#     N (agir komsu=CC)       : yuk=+0  H=1     <- amid
-#     O (agir komsu=P veya C) : H=0             <- fosfonat / karboksilat
-#     HICBIR O satirinda "!!!" OLMAMALI.
-#   "More than one matching pattern found" uyarisi ZARARSIZ (simetrik O'lar).
-#   Ilk satirdaki SMILES'ta [C@@H]/[C@H] isaretleri gorunmeli: stereo okundu.
+#   CHECK (THIS IS WHERE THE REAL ERROR IS CAUGHT):
+#     N (heavy nb=C)          : q=+1  H=3       <- free amine, NH3+
+#     N (heavy nb=CC)         : q=+0  H=1       <- amide
+#     O (heavy nb=P or C)     : H=0             <- phosphonate / carboxylate
+#     NO O line may carry "!!!".
+#   The "More than one matching pattern found" warning is HARMLESS (symmetric
+#   O atoms).
+#   The SMILES on the first line must show [C@@H]/[C@H] marks: stereochemistry
+#   was read.
 
 # ---------------------------------------------------------------- [1.2]
-# antechamber: GAFF2 tipleri + AM1-BCC yukleri
-#   maxcyc=0 : yukler KRISTAL geometrisinde hesaplanir. Vakumda optimize
-#   edilirse zwitteriyonda NH3+ -> O- proton transferi olabilir; engelliyoruz.
-NC=$(cat lig_charge.txt); echo "ligand net yuku: $NC"
+# antechamber: GAFF2 types + AM1-BCC charges
+#   maxcyc=0 : the charges are computed on the CRYSTAL geometry. If it were
+#   optimised in vacuum, an NH3+ -> O- proton transfer could happen in the
+#   zwitterion; we prevent that.
+NC=$(cat lig_charge.txt); echo "ligand net charge: $NC"
 
 antechamber -i lig_H.mol -fi mdl -o LIG.mol2 -fo mol2 -c bcc -nc $NC -rn LIG -at gaff2 \
             -ek "qm_theory='AM1', grms_tol=0.0005, scfconv=1.d-10, ndiis_attempts=700, maxcyc=0,"
 
 # ---------------------------------------------------------------- [1.3]
-# PYTHON: tools/check_mol2.py   (antechamber H'leri yerinde birakmis mi)
+# PYTHON: tools/check_mol2.py   (did antechamber leave the H atoms in place)
 cat > tools/check_mol2.py << 'PYEOF'
 #!/usr/bin/env python3
-"""LIG.mol2: N/O/P atomlarina bagli H'leri ve toplam kismi yuku listeler."""
+"""LIG.mol2: lists the H atoms bonded to N/O/P and the total partial charge."""
 sec, at, bonds = None, {}, []
 for l in open("LIG.mol2"):
     if l.startswith("@<TRIPOS>"):
@@ -290,27 +297,27 @@ nb = {k: [] for k in at}
 for a, b in bonds:
     nb[a].append(b)
     nb[b].append(a)
-print(f"toplam kismi yuk: {sum(v[2] for v in at.values()):+.4f}   <- 0.0000 OLMALI")
+print(f"total partial charge: {sum(v[2] for v in at.values()):+.4f}   <- MUST BE 0.0000")
 for k, (name, typ, q) in at.items():
     if typ[0] in "nop":
         hs = [at[j][0] for j in nb[k] if at[j][1].startswith("h")]
-        print(f"  {name:<5} {typ:<4} q={q:+.3f}  bagli H: {len(hs)} {' '.join(hs)}")
+        print(f"  {name:<5} {typ:<4} q={q:+.3f}  bonded H: {len(hs)} {' '.join(hs)}")
 PYEOF
 
 python tools/check_mol2.py
 
-#   KONTROL:
-#     amin N tipi  nz  (GAFF2; GAFF1'de n4) ve 3 H bagli
-#     fosfonat / karboksilat O'lari tipi  o  ve 0 H bagli
-#     toplam kismi yuk 0.0000 (+-0.001)
+#   CHECK:
+#     the amine N has type  nz  (GAFF2; n4 in GAFF1) and 3 bonded H
+#     the phosphonate / carboxylate O atoms have type  o  and 0 bonded H
+#     total partial charge 0.0000 (+-0.001)
 
 # ---------------------------------------------------------------- [1.4]
 parmchk2 -i LIG.mol2 -f mol2 -o LIG.frcmod -s gaff2
 grep -c ATTN LIG.frcmod
 grep -B1 ATTN LIG.frcmod | head -20
 
-#   KONTROL: ATTN sayisi 0 veya birkac olmali. Fosfonat/karboksilat ya da
-#   amin cevresindeyse hocaya goster.
+#   CHECK: the ATTN count should be 0 or just a few. If they are around the
+#   phosphonate/carboxylate or the amine, show them to the supervisor.
 
 # ---------------------------------------------------------------- [1.5]
 cat > tleap.in << 'EOF'
@@ -325,19 +332,19 @@ tleap -f tleap.in > tleap.log 2>&1
 grep -iE "FATAL|Could not find|failed" tleap.log
 ls -l LIG.prmtop LIG.inpcrd
 
-#   KONTROL: grep BOS donmeli, iki dosya da olusmus olmali.
+#   CHECK: grep must return EMPTY, and both files must have been created.
 
 
 # =============================================================================
-# BOLUM 2 - LIGAND -> GROMACS + POZISYON KISITLARI   (10 saniye)
+# SECTION 2 - LIGAND -> GROMACS + POSITION RESTRAINTS   (10 seconds)
 # =============================================================================
 
 # ---------------------------------------------------------------- [2.1]
 # PYTHON: tools/amber2gromacs.py
-#   cikti : LIG.gro, LIG_atomtypes.itp, LIG.itp, posre_LIG.itp
-#   posre numaralari molekulun KENDI icindeki numaralardir (1..N); agir atomlar
-#   kutleden secilir, make_ndx/genrestr gerekmez. LIG.itp sonuna
-#   #ifdef POSRES blogu eklenir (proteinle ayni bayrak).
+#   output : LIG.gro, LIG_atomtypes.itp, LIG.itp, posre_LIG.itp
+#   The posre numbers are the molecule's OWN internal numbers (1..N); heavy
+#   atoms are selected by mass, so make_ndx/genrestr are not needed. An
+#   #ifdef POSRES block is appended to LIG.itp (the same flag as the protein).
 cat > tools/amber2gromacs.py << 'PYEOF'
 #!/usr/bin/env python3
 """LIG.prmtop/inpcrd -> LIG.gro, LIG_atomtypes.itp, LIG.itp, posre_LIG.itp"""
@@ -374,86 +381,91 @@ with open("LIG.itp", "w") as f:
     f.writelines(mol)
     f.write('\n#ifdef POSRES\n#include "posre_LIG.itp"\n#endif\n')
 
-print(f"kisitlanan agir atom : {len(heavy)}   <- EEW 22, G39 20 OLMALI")
-print("yazildi              : LIG.gro LIG_atomtypes.itp LIG.itp posre_LIG.itp")
+print(f"restrained heavy atoms : {len(heavy)}   <- MUST BE EEW 22, G39 20")
+print("written                : LIG.gro LIG_atomtypes.itp LIG.itp posre_LIG.itp")
 PYEOF
 
 python tools/amber2gromacs.py
 
 # ---------------------------------------------------------------- [2.2]
-# KONTROL
+# CHECK
 head -5 LIG_atomtypes.itp
-head -6 LIG.itp          # [ moleculetype ] altinda "LIG  3" gorunmeli
-tail -4 LIG.itp          # #ifdef POSRES blogu gorunmeli
-head -3 LIG.gro          # koordinatlar 0 civarinda DEGIL, kristal pozunda olmali
+head -6 LIG.itp          # "LIG  3" must appear under [ moleculetype ]
+tail -4 LIG.itp          # the #ifdef POSRES block must appear
+head -3 LIG.gro          # coordinates must be in the crystal pose, NOT near 0
 
 
 # =============================================================================
-# BOLUM 3 - (bos) Kristal sulari normal SOL; ayri .itp GEREKMEZ.
+# SECTION 3 - (empty) The crystal waters are ordinary SOL; no separate .itp is
+# NEEDED.
 # =============================================================================
 
 
 # =============================================================================
-# BOLUM 4 - PROTEIN TOPOLOJISI   (1 dakika)
+# SECTION 4 - PROTEIN TOPOLOGY   (1 minute)
 # =============================================================================
 
 # ---------------------------------------------------------------- [4.1]
-#   girdi : receptor_xtal.pdb  (protein + cep sulari; Ca ve ligand YOK)
-#   cikti : receptor_processed.gro, topol.top, posre.itp
-#   Kristal sulari pdb2gmx'ten geciyor cunku kristalde H'leri yok; pdb2gmx
-#   ekliyor. [5.1] bunlari proteinin arkasindan alip LIG'in ARKASINA tasiyacak.
-#   -ff : onceki kosuda hangi kuvvet alanini kullandiysan AYNISI
+#   input  : receptor_xtal.pdb  (protein + pocket waters; NO Ca and no ligand)
+#   output : receptor_processed.gro, topol.top, posre.itp
+#   The crystal waters go through pdb2gmx because they have no H atoms in the
+#   crystal; pdb2gmx adds them. [5.1] will take them from behind the protein
+#   and move them BEHIND LIG.
+#   -ff : THE SAME force field you used in the previous run
 gmx pdb2gmx -f receptor_xtal.pdb -o receptor_processed.gro -p topol.top \
             -i posre.itp -ff amber99sb-ildn -water tip3p -ignh 2>&1 | tee pdb2gmx.log
 
 # ---------------------------------------------------------------- [4.2]
-# KONTROL 1: toplam yuk TAM SAYI olmali
+# CHECK 1: the total charge must be an INTEGER
 grep -i "Total charge" pdb2gmx.log
 
-# KONTROL 2: disulfid kopruleri kurulmus mu (neuraminidazda 8-9 kopru beklenir)
+# CHECK 2: were the disulfide bridges formed (8-9 bridges expected in
+# neuraminidase)
 grep -c "Linking CYS" pdb2gmx.log
 
-# KONTROL 3: histidinlere ne atandi (aktif bolge His'leri icin not al)
+# CHECK 3: what was assigned to the histidines (take a note for the active site
+# His residues)
 grep -E "^ *HIS|HISD|HISE|HISH" pdb2gmx.log | head -20
 
-# KONTROL 4: kristal sular girmis mi
+# CHECK 4: did the crystal waters make it in
 tail -5 topol.top
-#   [ molecules ] altinda:  Protein_chain_A 1  ve  SOL (veya HOH) <cep suyu sayisi>
-#   Sayi [0.5]'teki "cep suyu" sayisiyla AYNI olmali.
+#   Under [ molecules ]:  Protein_chain_A 1  and  SOL (or HOH) <pocket water count>
+#   The number must be THE SAME as the "pocket water" count in [0.5].
 
 
 # =============================================================================
-# BOLUM 5 - KOMPLEKSI BIRLESTIR + TOPOL.TOP'U DUZENLE   (10 saniye)
+# SECTION 5 - ASSEMBLE THE COMPLEX + EDIT TOPOL.TOP   (10 seconds)
 # =============================================================================
 
 # ---------------------------------------------------------------- [5.1]
 # PYTHON: tools/build_system.py
-#   girdi : receptor_processed.gro, topol.top, ca_xtal.pdb, LIG.gro
-#   cikti : complex.gro  (Protein / CA / LIG / kristal SOL)
-#           topol.top    (yedek: topol.top.pdb2gmx)
-#           xw_range.txt (kristal sularin atom numarasi araligi)
-#   topol.top'a yaptiklari:
-#     1) #include "LIG_atomtypes.itp"  -> forcefield.itp'den HEMEN SONRA
-#     2) #include "LIG.itp"            -> su topolojisinden ONCE
-#     3) [ molecules ]: pdb2gmx'in proteinden sonra yazdigi SOL satiri silinir,
-#        sona  CA n / LIG 1 / SOL <kristal su>  eklenir
-#   SIRA KRITIK: [ molecules ] sirasi .gro'daki atom sirasiyla ayni.
+#   input  : receptor_processed.gro, topol.top, ca_xtal.pdb, LIG.gro
+#   output : complex.gro  (Protein / CA / LIG / crystal SOL)
+#            topol.top    (backup: topol.top.pdb2gmx)
+#            xw_range.txt (the atom number range of the crystal waters)
+#   What it does to topol.top:
+#     1) #include "LIG_atomtypes.itp"  -> IMMEDIATELY AFTER forcefield.itp
+#     2) #include "LIG.itp"            -> BEFORE the water topology
+#     3) [ molecules ]: the SOL line pdb2gmx wrote after the protein is deleted,
+#        and  CA n / LIG 1 / SOL <crystal water>  is appended at the end
+#   THE ORDER IS CRITICAL: the [ molecules ] order is the same as the atom order
+#   in the .gro.
 cat > tools/build_system.py << 'PYEOF'
 #!/usr/bin/env python3
-"""Protein + Ca2+ + LIG + kristal sulari (SOL) -> complex.gro, topol.top, xw_range.txt"""
+"""Protein + Ca2+ + LIG + crystal waters (SOL) -> complex.gro, topol.top, xw_range.txt"""
 import os
 import shutil
 import sys
 
 GRO = "receptor_processed.gro"
-WATER = ("SOL", "HOH", "WAT")       # pdb2gmx surumune gore su adi degisebiliyor
+WATER = ("SOL", "HOH", "WAT")       # the water name can vary with the pdb2gmx version
 for need in (GRO, "topol.top", "LIG.gro", "ca_xtal.pdb", "LIG.itp", "LIG_atomtypes.itp"):
     if not os.path.exists(need):
-        sys.exit("DUR: eksik dosya: " + need)
+        sys.exit("STOP: missing file: " + need)
 
 top = open("topol.top").read()
 if "LIG_atomtypes.itp" in top:
-    sys.exit("DUR: topol.top zaten duzenlenmis. Bastan: cp topol.top.pdb2gmx topol.top")
+    sys.exit("STOP: topol.top has already been edited. To start over: cp topol.top.pdb2gmx topol.top")
 
 
 def read_gro(fn):
@@ -467,7 +479,7 @@ def parse(l):
             float(l[20:28]), float(l[28:36]), float(l[36:44])]
 
 
-# --- topol.top'taki kristal su sayisi (pdb2gmx'in [ molecules ] satiri) ---
+# --- crystal water count in topol.top (pdb2gmx's [ molecules ] line) ---
 sec, n_top = None, 0
 for l in top.splitlines():
     s = l.split(";")[0].strip()
@@ -485,7 +497,7 @@ for l in rec:
     (wat if a[1] in WATER else prot).append(a)
 nxw = sum(a[2] == "OW" for a in wat)
 if nxw != n_top or len(wat) != 3 * nxw:
-    sys.exit(f"DUR: .gro'da {nxw} su ({len(wat)} atom), topol.top'ta {n_top} su var.")
+    sys.exit(f"STOP: {nxw} waters ({len(wat)} atoms) in the .gro, {n_top} waters in topol.top.")
 
 out = list(prot)
 last = out[-1][0]
@@ -526,13 +538,13 @@ for l in top.splitlines():
         new += ["; Ligand", '#include "LIG.itp"', ""]
         i_ok = True
     if sec == "molecules" and s.split()[:1] and s.split()[0] in WATER:
-        continue                     # proteinden sonraki su satiri -> sona tasiniyor
+        continue                     # water line after the protein -> moved to the end
     new.append(l)
     if not t_ok and s.startswith("#include") and "forcefield.itp" in s:
-        new += ["", "; GAFF2 atom tipleri (ligand)", '#include "LIG_atomtypes.itp"']
+        new += ["", "; GAFF2 atom types (ligand)", '#include "LIG_atomtypes.itp"']
         t_ok = True
 if not (t_ok and i_ok):
-    sys.exit("DUR: topol.top beklenen bicimde degil (forcefield.itp / tip3p.itp include yok)")
+    sys.exit("STOP: topol.top is not in the expected format (no forcefield.itp / tip3p.itp include)")
 if nca:
     new.append(f"CA{nca:>18d}")
 new.append(f"LIG{1:>17d}")
@@ -544,23 +556,23 @@ ph = [(a[3], a[4], a[5]) for a in prot if not a[2].startswith("H")]
 lh = [(a[3], a[4], a[5]) for a in out if a[1] == "LIG" and not a[2].startswith("H")]
 d = min(((p[0]-q[0])**2 + (p[1]-q[1])**2 + (p[2]-q[2])**2) ** 0.5 for p in ph for q in lh)
 
-print(f"complex.gro atom   : {len(out)}")
+print(f"complex.gro atoms  : {len(out)}")
 print(f"Ca2+               : {nca}")
-print(f"LIG atom           : {len(lig)}")
-print(f"kristal su (SOL)   : {nxw}   <- [0.5]'teki cep suyu sayisiyla AYNI OLMALI")
-print(f"kristal su atomlari: {xw_first}-{xw_last}  (xw_range.txt)")
-print(f"LIG-protein en short: {d:.3f} nm   <- 0.25-0.40 OLMALI (cepte)")
+print(f"LIG atoms          : {len(lig)}")
+print(f"crystal water (SOL): {nxw}   <- MUST BE THE SAME as the pocket water count in [0.5]")
+print(f"crystal water atoms: {xw_first}-{xw_last}  (xw_range.txt)")
+print(f"LIG-protein min dist: {d:.3f} nm   <- MUST BE 0.25-0.40 (in the pocket)")
 PYEOF
 
 python3 tools/build_system.py
 
 # ---------------------------------------------------------------- [5.2]
-# PYTHON: tools/check_consistency.py   (.gro <-> topol.top, protein disi sayim)
+# PYTHON: tools/check_consistency.py   (.gro <-> topol.top, non-protein counts)
 cat > tools/check_consistency.py << 'PYEOF'
 #!/usr/bin/env python3
-"""[ molecules ] icindeki CA/LIG/SOL/NA/CL sayilari .gro ile tutuyor mu.
+"""Do the CA/LIG/SOL/NA/CL counts in [ molecules ] match the .gro.
 
-kullanim: check_consistency.py DOSYA.gro topol.top
+usage: check_consistency.py FILE.gro topol.top
 """
 import sys
 from collections import Counter
@@ -586,54 +598,56 @@ for l in open(sys.argv[2]):
         name, k = s.split()[:2]
         mol[name] += int(k)
 bad = False
-print(f"{'molekul':<16}{'topol.top':>10}{'gro':>8}")
+print(f"{'molecule':<16}{'topol.top':>10}{'gro':>8}")
 for name, k in mol.items():
     if name.startswith("Protein"):
         print(f"{name:<16}{k:>10}{'-':>8}")
         continue
-    flag = "" if cnt[name] == k else "   <- !!! UYUSMUYOR"
+    flag = "" if cnt[name] == k else "   <- !!! MISMATCH"
     bad |= bool(flag)
     print(f"{name:<16}{k:>10}{cnt[name]:>8}{flag}")
-print("SONUC: " + ("SORUN VAR" if bad else "tutarli"))
+print("RESULT: " + ("PROBLEM FOUND" if bad else "consistent"))
 PYEOF
 
 python3 tools/check_consistency.py complex.gro topol.top
 tail -6 topol.top
 
-#   Beklenen sira ve sonuc "tutarli":
+#   Expected order, and the result "consistent":
 #     Protein_chain_A   1
 #     CA                2
 #     LIG               1
-#     SOL               <cep suyu sayisi>   <- kristal sular
-#   Henuz ikinci SOL satiri ve NA/CL OLMAMALI.
+#     SOL               <pocket water count>   <- the crystal waters
+#   There must be NO second SOL line and no NA/CL yet.
 
 
 # =============================================================================
-# BOLUM 6 - KUTU + SU   (1-2 dakika)
+# SECTION 6 - BOX + WATER   (1-2 minutes)
 # =============================================================================
 
 # ---------------------------------------------------------------- [6.1]
-cp topol.top topol.top.solvate_oncesi
-#   -d : onceki kosuda hangi degeri kullandiysan AYNISI (iki sistem kiyaslanacak)
+cp topol.top topol.top.pre_solvate
+#   -d : THE SAME value you used in the previous run (the two systems will be
+#   compared)
 gmx editconf -f complex.gro -o complex_box.gro -c -d 1.2 -bt cubic
 
 # ---------------------------------------------------------------- [6.2]
 gmx solvate -cp complex_box.gro -cs spc216.gro -o solv.gro -p topol.top
 
 # ---------------------------------------------------------------- [6.3]
-# KONTROL
+# CHECK
 python tools/check_consistency.py solv.gro topol.top
-#   Simdi IKI SOL satiri olmali: once kristal (cep suyu sayisi), sonra
-#   solvate'in ekledigi bulk su. Tablodaki SOL toplami ikisinin toplamidir.
+#   There must now be TWO SOL lines: first the crystal one (the pocket water
+#   count), then the bulk water added by solvate. The SOL total in the table is
+#   the sum of the two.
 
 
 # =============================================================================
-# BOLUM 7 - IYONLAR   (1 dakika)
+# SECTION 7 - IONS   (1 minute)
 # =============================================================================
 
 # ---------------------------------------------------------------- [7.1]
 cat > mdp/ions.mdp << 'EOF'
-; sadece genion icin .tpr uretmek amacli, gercek kosu degil
+; only to produce a .tpr for genion, not a real run
 integrator     = steep
 nsteps         = 0
 cutoff-scheme  = Verlet
@@ -644,14 +658,16 @@ rvdw           = 1.0
 EOF
 
 # ---------------------------------------------------------------- [7.2]
-cp topol.top topol.top.genion_oncesi
+cp topol.top topol.top.pre_genion
 gmx grompp -f mdp/ions.mdp -po ions.out.mdp -c solv.gro -r solv.gro \
            -p topol.top -o ions.tpr -maxwarn 1
 
-#   genion'a SADECE bulk su grubu veriliyor (kristal sular haric).
-#   Kristal sular bulk'tan ONCE geldigi icin atom numaralari degismez.
-#   genion topol.top'ta SON SOL satirini (bulk) azaltir.
-read XW_FIRST XW_LAST < xw_range.txt; echo "kristal su atomlari: $XW_FIRST-$XW_LAST"
+#   ONLY the bulk water group is handed to genion (the crystal waters are
+#   excluded).
+#   Because the crystal waters come BEFORE the bulk, their atom numbers do not
+#   change.
+#   genion decreases the LAST SOL line (the bulk one) in topol.top.
+read XW_FIRST XW_LAST < xw_range.txt; echo "crystal water atoms: $XW_FIRST-$XW_LAST"
 gmx select -s solv.gro -on bulk_sol.ndx \
     -select "\"BulkSOL\" resname SOL and not atomnr $XW_FIRST to $XW_LAST"
 
@@ -659,58 +675,61 @@ echo BulkSOL | gmx genion -s ions.tpr -n bulk_sol.ndx -o conf_ionized.gro -p top
                           -pname NA -nname CL -neutral -conc 0.15
 
 
-cp topol.top.genion_oncesi topol.top
-read XW_FIRST XW_LAST < xw_range.txt; echo "kristal su atomlari: $XW_FIRST-$XW_LAST"
+cp topol.top.pre_genion topol.top
+read XW_FIRST XW_LAST < xw_range.txt; echo "crystal water atoms: $XW_FIRST-$XW_LAST"
 gmx select -s solv.gro -on bulk_sol.ndx -select "\"SOL\" resname SOL and not atomnr $XW_FIRST to $XW_LAST"
 echo SOL | gmx genion -s ions.tpr -n bulk_sol.ndx -o conf_ionized.gro -p topol.top -pname NA -nname CL -neutral -conc 0.15
 
-#   NOT: Ca2+ (+4 toplam) notrallestirmeye dahil; onceki kosudan farkli
-#   sayida NA/CL cikmasi NORMAL (onceki kosuda Ca yoktuysa).
+#   NOTE: Ca2+ (+4 in total) is included in the neutralisation; getting a
+#   different number of NA/CL than in the previous run is NORMAL (if there was
+#   no Ca in the previous run).
 
 # ---------------------------------------------------------------- [7.3]
-# KONTROL 1: sayimlar tutuyor mu
+# CHECK 1: do the counts match
 python3 tools/check_consistency.py conf_ionized.gro topol.top
 tail -6 topol.top
-#   Kristal SOL satiri [5.2]'dekiyle AYNI kalmali; sadece SON SOL satiri azalmali.
+#   The crystal SOL line must stay THE SAME as in [5.2]; only the LAST SOL line
+#   may decrease.
 
-# KONTROL 2: kristal sular birebir yerinde mi (koordinat karsilastirmasi)
+# CHECK 2: are the crystal waters exactly in place (coordinate comparison)
 diff <(sed -n "$((XW_FIRST+2)),$((XW_LAST+2))p" solv.gro         | cut -c6-44) \
      <(sed -n "$((XW_FIRST+2)),$((XW_LAST+2))p" conf_ionized.gro | cut -c6-44) \
-  && echo "kristal sular YERINDE" || echo "!!! KRISTAL SU DEGISMIS"
-#   "DEGISMIS" derse: cp topol.top.genion_oncesi topol.top  ve [7.2]'yi tekrarla.
+  && echo "crystal waters IN PLACE" || echo "!!! CRYSTAL WATER HAS CHANGED"
+#   If it says "HAS CHANGED": cp topol.top.pre_genion topol.top  and repeat [7.2].
 
 
 # =============================================================================
-# BOLUM 8 - INDEX GRUPLARI   (10 saniye)
+# SECTION 8 - INDEX GROUPS   (10 seconds)
 # =============================================================================
-# mdp'lerdeki tc-grps:  Protein_LIG  /  Water_and_ions
-#   Protein_LIG     = protein + LIG + Ca2+ (Ca proteine bagli)
-#   Water_and_ions  = geri kalan her sey (kristal + bulk SOL, NA, CL)
-#   Kristal_su      = sadece kristal sular (analiz icin, xw_range.txt'ten)
-# make_ndx yerine gmx select: Ca'yi Protein_LIG'e koymak ve kristal su
-# grubunu tek komutta kurmak icin.
+# tc-grps in the mdp files:  Protein_LIG  /  Water_and_ions
+#   Protein_LIG     = protein + LIG + Ca2+ (the Ca is bound to the protein)
+#   Water_and_ions  = everything else (crystal + bulk SOL, NA, CL)
+#   Crystal_water      = only the crystal waters (for the analysis, from
+#                     xw_range.txt)
+# gmx select instead of make_ndx: so that Ca goes into Protein_LIG and the
+# crystal water group is built in a single command.
 
 # ---------------------------------------------------------------- [8.1]
 read XW_FIRST XW_LAST < xw_range.txt
-gmx select -s conf_ionized.gro -on index.ndx -select "\"System\" all; \"Protein\" group \"Protein\"; \"LIG\" resname LIG; \"Calcium\" resname CA; \"Kristal_su\" atomnr $XW_FIRST to $XW_LAST; \"Protein_LIG\" group \"Protein\" or resname LIG CA; \"Water_and_ions\" not (group \"Protein\" or resname LIG CA)"
+gmx select -s conf_ionized.gro -on index.ndx -select "\"System\" all; \"Protein\" group \"Protein\"; \"LIG\" resname LIG; \"Calcium\" resname CA; \"Crystal_water\" atomnr $XW_FIRST to $XW_LAST; \"Protein_LIG\" group \"Protein\" or resname LIG CA; \"Water_and_ions\" not (group \"Protein\" or resname LIG CA)"
 
 # ---------------------------------------------------------------- [8.2]
-# KONTROL: gruplar olusmus mu
+# CHECK: were the groups created
 grep "^\[" index.ndx
 
-#   7 grup gorunmeli: System Protein LIG Calcium Kristal_su Protein_LIG Water_and_ions
+#   7 groups must appear: System Protein LIG Calcium Crystal_water Protein_LIG Water_and_ions
 
 
 # #############################################################################
-#   INPUT HAZIRLIGI BITTI.
-#   Elindekiler:  conf_ionized.gro   topol.top   index.ndx
-#   BOLUM 9-11 dengeleme: Mac'te calisir (GPU bayragi YOK).
-#   <<< -ntomp degerini [0.3]'te gordugun cekirdek sayisiyla DEGISTIR
+#   INPUT PREPARATION FINISHED.
+#   What you have:  conf_ionized.gro   topol.top   index.ndx
+#   SECTIONS 9-11, equilibration: runs on the Mac (NO GPU flag).
+#   <<< REPLACE the -ntomp value with the core count you saw in [0.3]
 # #############################################################################
 
 
 # =============================================================================
-# BOLUM 9 - MINIMIZASYON
+# SECTION 9 - MINIMISATION
 # =============================================================================
 
 # ---------------------------------------------------------------- [9.1]
@@ -719,12 +738,12 @@ gmx grompp -f mdp/em.mdp -c conf_ionized.gro -r conf_ionized.gro \
 gmx mdrun -deffnm em -ntmpi 1 -ntomp 8
 
 # ---------------------------------------------------------------- [9.2]
-# KONTROL: Fmax < 1000 kJ/mol/nm, potansiyel enerji buyuk negatif
+# CHECK: Fmax < 1000 kJ/mol/nm, potential energy large and negative
 tail -12 em.log
 
 
 # =============================================================================
-# BOLUM 10 - NVT + NPT (KISITLI)
+# SECTION 10 - NVT + NPT (RESTRAINED)
 # =============================================================================
 
 # ---------------------------------------------------------------- [10.1]
@@ -733,7 +752,7 @@ gmx grompp -f mdp/nvt.mdp -c em.gro -r em.gro \
 gmx mdrun -deffnm nvt -ntmpi 1 -ntomp 8
 
 # ---------------------------------------------------------------- [10.2]
-# KONTROL: sicaklik platoya oturmali
+# CHECK: the temperature must settle onto a plateau
 echo Temperature | gmx energy -f nvt.edr -o temperature.xvg | tail -3
 
 # ---------------------------------------------------------------- [10.3]
@@ -742,15 +761,15 @@ gmx grompp -f mdp/npt.mdp -c nvt.gro -r nvt.gro -t nvt.cpt \
 gmx mdrun -deffnm npt -ntmpi 1 -ntomp 8
 
 # ---------------------------------------------------------------- [10.4]
-# KONTROL: yogunluk ~1000-1020 kg/m3
+# CHECK: density ~1000-1020 kg/m3
 echo Density | gmx energy -f npt.edr -o density.xvg | tail -3
 
 
 # =============================================================================
-# BOLUM 11 - NPT KISITSIZ   (EN KRITIK KONTROL NOKTASI)
+# SECTION 11 - NPT UNRESTRAINED   (THE MOST CRITICAL CHECKPOINT)
 # =============================================================================
-# Ligand ya da Ca burada sorun cikariyorsa bunu uretime 100 ns harcamadan
-# ONCE ogrenmek istersin.
+# If the ligand or the Ca is going to cause trouble, you want to find out BEFORE
+# spending 100 ns of production on it.
 
 # ---------------------------------------------------------------- [11.1]
 gmx grompp -f mdp/npt-norest.mdp -c npt.gro -r npt.gro -t npt.cpt \
@@ -758,140 +777,143 @@ gmx grompp -f mdp/npt-norest.mdp -c npt.gro -r npt.gro -t npt.cpt \
 gmx mdrun -deffnm npt-norest -ntmpi 1 -ntomp 8
 
 # ---------------------------------------------------------------- [11.2]
-# KONTROL: ligand hala cepte mi
+# CHECK: is the ligand still in the pocket
 printf "Protein\nLIG\n" | gmx mindist -s npt-norest.tpr -f npt-norest.xtc \
         -n index.ndx -od mindist_lig.xvg
 tail -5 mindist_lig.xvg
-#   Mesafe 0.2-0.4 nm bandinda kalmali.
+#   The distance must stay in the 0.2-0.4 nm band.
 
 # ---------------------------------------------------------------- [11.3]
-# KONTROL: Ca2+ koordinasyonu korunuyor mu
+# CHECK: is the Ca2+ coordination preserved
 printf "Calcium\nProtein\n" | gmx mindist -s npt-norest.tpr -f npt-norest.xtc \
         -n index.ndx -od mindist_ca.xvg
 tail -5 mindist_ca.xvg
-#   ~0.23-0.26 nm civarinda sabit kalmali.
+#   It must stay steady around ~0.23-0.26 nm.
 
 # ---------------------------------------------------------------- [11.4]
-# KONTROL: kristal sular ligandin yaninda mi (her karede, LIG'e 0.35 nm
-# icindeki kristal su oksijeni sayisi)
+# CHECK: are the crystal waters next to the ligand (per frame, the number of
+# crystal water oxygens within 0.35 nm of LIG)
 read XW_FIRST XW_LAST < xw_range.txt
 gmx select -s npt-norest.tpr -f npt-norest.xtc \
     -select "atomnr $XW_FIRST to $XW_LAST and name OW and within 0.35 of resname LIG" \
     -os xw_near_lig.xvg
 tail -5 xw_near_lig.xvg
-#   Kopru sulari icin sayi cogunlukla sabit kalmali. Biraz dusmesi tek
-#   basina HATA DEGIL (kristal su bulk suyla yer degistirebilir).
+#   For the bridging waters the count should mostly stay constant. A small drop
+#   is NOT an error on its own (a crystal water can exchange with bulk water).
 
 
 # =============================================================================
-# BOLUM 12 - URETIM GIRDISI (Mac) -> URETIM (SUNUCU)
+# SECTION 12 - PRODUCTION INPUT (Mac) -> PRODUCTION (SERVER)
 # =============================================================================
 
 # ---------------------------------------------------------------- [12.1]
-# Mac'te: md.tpr'i hazirla
+# On the Mac: prepare md.tpr
 gmx grompp -f mdp/md.mdp -c npt-norest.gro -r npt-norest.gro -t npt-norest.cpt \
            -p topol.top -n index.ndx -o md.tpr -maxwarn 2
 
-#   KONTROL: md.tpr olustu mu, kac adim
+#   CHECK: was md.tpr created, and how many steps
 gmx dump -s md.tpr 2>/dev/null | grep -E "^ *nsteps|^ *nstxout-compressed"
-#   nsteps / nstxout-compressed = 50000 olmali.
+#   nsteps / nstxout-compressed must be 50000.
 
 # ---------------------------------------------------------------- [12.2]
-# Sunucuya SADECE bu iki dosyayi tasi:
+# Move ONLY these two files to the server:
 #   md.tpr   index.ndx
-# Ornek (kendi kullanici/sunucu adinla):
-#   scp md.tpr index.ndx kullanici@sunucu:/yol/$PDB/
+# Example (with your own user/server name):
+#   scp md.tpr index.ndx user@server:/path/$PDB/
 
 # ---------------------------------------------------------------- [12.3]
-# SUNUCUDA: uretim (nohup: terminal kapaninca olmesin)
-#   <<< -ntomp ve -gpu_id sunucuna gore
+# ON THE SERVER: production (nohup: so it does not die when the terminal is
+# closed)
+#   <<< -ntomp and -gpu_id according to your server
 nohup gmx mdrun -deffnm md -ntmpi 1 -ntomp 8 -gpu_id 0 \
                 -nb gpu -pme gpu -bonded gpu > md.out 2>&1 &
 
 # ---------------------------------------------------------------- [12.4]
-# SUNUCUDA: ilerlemeyi izle (cikmak icin Ctrl+C, kosu devam eder)
+# ON THE SERVER: watch the progress (Ctrl+C to exit, the run continues)
 tail -f md.log
 
-# Kesilirse kaldigi yerden devam:
+# If it is interrupted, continue from where it stopped:
 # gmx mdrun -deffnm md -cpi md.cpt -append -ntmpi 1 -ntomp 8 -gpu_id 0 -nb gpu -pme gpu -bonded gpu
 
 
 # =============================================================================
-# BOLUM 13 - 50.000 FRAME -> 1.000 FRAME + PBC DUZELTMESI   (sunucuda)
+# SECTION 13 - 50,000 FRAMES -> 1,000 FRAMES + PBC CORRECTION   (on the server)
 # =============================================================================
 
 # ---------------------------------------------------------------- [13.1]
-# KONTROL: kac frame var
+# CHECK: how many frames are there
 gmx check -f md.xtc 2>&1 | grep -E "^Coords|^Step"
 
 # ---------------------------------------------------------------- [13.2]
-# Her 50. frame (-skip 50) + molekulleri butun yap + kompleksi ortala
-#   1. soru: merkezleme grubu = Protein_LIG    2. soru: cikti grubu = System
+# Every 50th frame (-skip 50) + make the molecules whole + centre the complex
+#   1st question: centering group = Protein_LIG    2nd question: output group = System
 printf "Protein_LIG\nSystem\n" | gmx trjconv -s md.tpr -f md.xtc -n index.ndx \
         -o md_1000fr.xtc -skip 50 -pbc mol -center -ur compact
 
 # ---------------------------------------------------------------- [13.3]
-# Donme/otelemeyi kaldir
+# Remove rotation/translation
 printf "Protein\nSystem\n" | gmx trjconv -s md.tpr -f md_1000fr.xtc -n index.ndx \
         -o md_1000fr_fit.xtc -fit rot+trans
 
 # ---------------------------------------------------------------- [13.4]
-# Referans yapi (ChimeraX/VMD'ye yuklemek icin)
+# Reference structure (to load into ChimeraX/VMD)
 printf "Protein_LIG\nSystem\n" | gmx trjconv -s md.tpr -f md.xtc -n index.ndx \
         -o md_first.gro -pbc mol -center -ur compact -dump 0
 
 # ---------------------------------------------------------------- [13.5]
-# KONTROL: 1000 (veya 1001) frame olmali
+# CHECK: there must be 1000 (or 1001) frames
 gmx check -f md_1000fr_fit.xtc 2>&1 | grep -E "^Coords|^Step"
 
 
 # #############################################################################
-# ACIL DURUM BLOKLARI - normal akista GEREKMEZ
+# EMERGENCY BLOCKS - NOT NEEDED in the normal flow
 # #############################################################################
 
 # ---------------------------------------------------------------- [S.1]
-# [1.1] "agir atom sayisi uyusmuyor" verirse
-#   Ligandin kristalde eksik atomu var ya da yanlis kopya alindi.
+# If [1.1] reports "heavy atom count mismatch"
+#   Either the ligand has a missing atom in the crystal, or the wrong copy was
+#   taken.
 #   grep " $LIG A" raw/$PDB.pdb | head -30
-#   Bir kopya eksikse [0.5]'i zincir B ile dene (... $LIG B 5.0) - ama o
-#   zaman PROTEIN de zincir B olur, tutarli.
+#   If one copy is incomplete, try [0.5] with chain B (... $LIG B 5.0) - but then
+#   the PROTEIN becomes chain B as well, which is consistent.
 
 # ---------------------------------------------------------------- [S.2]
-# [1.1] ciktisinda bir O satirinda "!!!" varsa ya da amin N'de H=2 ise
-#   SMILES sablonu yanlis ligand icin secilmis demektir:
-#   echo $LIG   -> EEW (6G01) veya G39 (5NWE) olmali. [0.1]'i tekrar yapistir.
+# If an O line in the [1.1] output carries "!!!", or the amine N has H=2
+#   then the SMILES template was selected for the wrong ligand:
+#   echo $LIG   -> must be EEW (6G01) or G39 (5NWE). Paste [0.1] again.
 
 # ---------------------------------------------------------------- [S.3]
-# [5.1] "topol.top zaten duzenlenmis" derse ve bastan yapmak istersen:
+# If [5.1] says "topol.top has already been edited" and you want to start over:
 #   cp topol.top.pdb2gmx topol.top
 #   python tools/build_system.py
 
 # ---------------------------------------------------------------- [S.3b]
-# genion "The solvent group ... is not continuous" derse
-#   Kristal sular LIG'den sonra degil. [5.1] eski surumle calismis olabilir:
-#   cp topol.top.pdb2gmx topol.top  ve [5.1]'den itibaren tekrarla.
+# If genion says "The solvent group ... is not continuous"
+#   The crystal waters are not after LIG. [5.1] may have run with an old version:
+#   cp topol.top.pdb2gmx topol.top  and repeat from [5.1] onwards.
 
 # ---------------------------------------------------------------- [S.4]
-# [6.2] sonrasi su sayisi cok geldiyse: ELLE SILME.
-#   cp topol.top.solvate_oncesi topol.top
-#   [6.1]'e don, -d degerini dusur.
+# If the water count after [6.2] came out too large: DO NOT DELETE BY HAND.
+#   cp topol.top.pre_solvate topol.top
+#   Go back to [6.1] and lower the -d value.
 
 # ---------------------------------------------------------------- [S.5]
 # grompp "number of coordinates in coordinate file does not match topology"
-#   python tools/check_consistency.py <o anki .gro> topol.top
-#   UYUSMAYAN satiri gosterir. En sik sebep: bir blok iki kez calistirilmis.
-#   Ilgili yedege don (topol.top.pdb2gmx / .solvate_oncesi / .genion_oncesi).
+#   python tools/check_consistency.py <the current .gro> topol.top
+#   It shows the MISMATCHING line. The most common cause: a block was run twice.
+#   Go back to the relevant backup (topol.top.pdb2gmx / .pre_solvate /
+#   .pre_genion).
 
 # ---------------------------------------------------------------- [S.6]
-# grompp "Atomtype xx not found"  -> LIG_atomtypes.itp include sirasi yanlis.
+# grompp "Atomtype xx not found"  -> the LIG_atomtypes.itp include order is wrong.
 #   grep -n include topol.top
-#   LIG_atomtypes.itp, forcefield.itp'den HEMEN SONRA ve tum
-#   [ moleculetype ]'lardan ONCE gelmeli. Degilse [S.3].
+#   LIG_atomtypes.itp must come IMMEDIATELY AFTER forcefield.itp and BEFORE all
+#   the [ moleculetype ] blocks. If it does not: [S.3].
 
 # ---------------------------------------------------------------- [S.7]
-# Bastan temiz baslamak istersen (raw/, mdp/, tools/ kalir):
+# If you want a clean start from scratch (raw/, mdp/, tools/ are kept):
 #   rm -f receptor_xtal.pdb lig_xtal.pdb ca_xtal.pdb lig_H.mol lig_charge.txt \
 #         LIG.* LIG_*.itp XWT.itp posre*.itp *.ndx xw_range.txt tleap.in tleap.log \
 #         ANTECHAMBER* ATOMTYPE.INP sqm.* *.gro *.top *.top.* *.tpr *.log \
 #         *.edr *.xtc *.trr *.cpt *.xvg mdp/ions.mdp ions.out.mdp
-#   ls    # raw/ mdp/ tools/ kalmali
+#   ls    # raw/ mdp/ tools/ must remain

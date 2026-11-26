@@ -1,40 +1,41 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""residue_number_bridge.py  surum 2  (makale sekli)
+"""residue_number_bridge.py  version 2  (paper figure)
 
-MD kalinti numaralarini referans kristal yapilarin numaralandirmasina cevirir.
+Converts MD residue numbers into the numbering of the reference crystal structures.
 
-interaction_occupancy_docked.py ciktilarindaki numaralar simulasyon topolojisinin
-numaralaridir (tpr resinfo.nr ya da 1'den baslayan sirali). Literaturdeki /
-PLIP tablosundaki numaralar ise kristal yapilarin kendi numaralandirmasidir
-(or. influenza noraminidazinda N2 numaralandirmasi: R118, D151, R292, Y406...).
-Ikisi arasindaki fark sabit bir sayi DEGILDIR: insersiyon/delesyonlar yuzunden
-kayma bolgeye gore degisir. Bu betik dizi hizalamasiyla kalinti-kalinti koprü
-kurar ve denetlenebilir bir table yazar.
+The numbers in the interaction_occupancy_docked.py outputs are those of the
+simulation topology (tpr resinfo.nr, or sequential starting from 1). The numbers
+in the literature / in the PLIP table are the crystal structures' own numbering
+(e.g. N2 numbering in influenza neuraminidase: R118, D151, R292, Y406...).
+The difference between the two is NOT a constant number: because of
+insertions/deletions the offset varies by region. This script builds a
+residue-to-residue bridge by sequence alignment and writes an auditable table.
 
-Kullanim:
+Usage:
   python3 residue_number_bridge.py --md md_ref.pdb --ref 3TI5.pdb 6G01.pdb \
       --ref-name N2 B --table kompleks1_occupancy.csv kompleks1_docked_comparison.csv \
       --check R118 E119 D151 R152 R224 E276 R292 R371 Y406 -o kompleks1
 
-  --md       : MD sisteminin bir PDB'si. Numaralari etkilesim tablolarindakiyle
-               AYNI olmali. tpr kullandiysan:
+  --md       : a PDB of the MD system. Its numbers must be the SAME as those in
+               the interaction tables. If you used a tpr:
                  gmx trjconv -s md.tpr -f md_fit.xtc -dump 0 -o md_ref.pdb
-               ve tablolarda "tpr (resinfo.nr)" yaziyorsa bu PDB'nin numaralari
-               da ayni olur; emin degilsen cikti tablosundaki kalinti ADLARINI
-               kendi tablonla karsilastir (betik bunu zaten denetler).
-  --ref      : bir ya da daha fazla referans PDB (RCSB'den indirilen ham dosya).
-  --check  : REFERANS numaralandirmasinda beklenen aktif bolge kalintilari.
-               Her biri tek harf + numara (R118). Betik bunlarin MD'de hangi
-               kalintiya dustugunu ve amino asit tipinin tutup tutmadigini
-               raporlar. Tutmuyorsa hizalama guvenilmez demektir.
+               and if the tables say 'tpr (resinfo.nr)', then this PDB's numbers
+               are the same as well; if you are not sure, compare the residue
+               NAMES in the output table with your own table (the script already
+               checks this).
+  --ref      : one or more reference PDBs (raw file downloaded from RCSB).
+  --check  : expected active-site residues in the REFERENCE numbering.
+               Each one is a single letter + number (R118). The script reports
+               which MD residue each of them falls on and whether the amino acid
+               type matches. If it does not match, the alignment is unreliable.
 
-Cikti:
-  <on_ek>_residue_bridge.csv   her MD kalintisi icin referans karsiliklari
-  <on_ek>_<table>_ref.csv      verilen tablolarin ref numarali surumu
-  ekrana: ozdeslik yuzdesi, kayma dagilimi, check listesi sonucu
+Output:
+  <prefix>_residue_bridge.csv   reference counterparts for each MD residue
+  <prefix>_<table>_ref.csv      ref-numbered version of the given tables
+  to screen: identity percentage, offset distribution, check list result
 
-Bagimlilik: yalnizca Python 3 standart kutuphanesi (numpy varsa kullanilir, sart degil).
+Dependency: Python 3 standard library only (numpy is used if available, not required).
 """
 
 import argparse
@@ -44,17 +45,17 @@ import re
 import sys
 
 # -----------------------------------------------------------------------------
-# amino asit adlari (Amber/CHARMM protonasyon varyantlari dahil)
+# amino acid names (including Amber/CHARMM protonation variants)
 # -----------------------------------------------------------------------------
 AA3 = {
     "ALA": "A", "ARG": "R", "ASN": "N", "ASP": "D", "CYS": "C", "GLN": "Q",
     "GLU": "E", "GLY": "G", "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K",
     "MET": "M", "PHE": "F", "PRO": "P", "SER": "S", "THR": "T", "TRP": "W",
     "TYR": "Y", "VAL": "V", "SEC": "U", "PYL": "O",
-    # protonasyon / disulfur varyantlari
+    # protonation / disulfide variants
     "HIE": "H", "HID": "H", "HIP": "H", "HSD": "H", "HSE": "H", "HSP": "H",
     "GLH": "E", "ASH": "D", "LYN": "K", "CYX": "C", "CYM": "C", "ARN": "R",
-    # sik gorulen modifiye kalintilar
+    # frequently seen modified residues
     "MSE": "M", "SEP": "S", "TPO": "T", "PTR": "Y", "CSO": "C", "KCX": "K",
 }
 ONE2THREE = {v: k for k, v in list(AA3.items())[:20]}
@@ -109,7 +110,7 @@ def score(a, b):
 
 
 # -----------------------------------------------------------------------------
-# PDB okuma
+# PDB reading
 # -----------------------------------------------------------------------------
 class Res(object):
     __slots__ = ("name", "one", "num", "icode", "chain")
@@ -131,7 +132,7 @@ class Res(object):
 
 
 def read_pdb_chains(path):
-    """CA atomlarindan zincir -> [Res] cikarir. ATOM ve MSE gibi HETATM'leri alir."""
+    """Extracts chain -> [Res] from the CA atoms. Takes ATOM and HETATMs such as MSE."""
     chains = {}
     seen = set()
     first_model_done = False
@@ -166,34 +167,34 @@ def read_pdb_chains(path):
             seen.add(key)
             chains.setdefault(ch, []).append(Res(name, num, icode, ch))
     if not chains:
-        sys.exit("HATA: %s icinde CA atomu olan amino asit bulunamadi." % path)
+        sys.exit("ERROR: no amino acid with a CA atom found in %s." % path)
     return chains
 
 
 # -----------------------------------------------------------------------------
-# Gotoh global hizalama (affin bosluk)
+# Gotoh global alignment (affine gap)
 # -----------------------------------------------------------------------------
 def align(sa, sb, gap_open=-11, gap_ext=-1):
-    """sa, sb: tek harf dizileri. Doner: [(i, j)] eslesen indeks ciftleri."""
+    """sa, sb: one-letter sequences. Returns: [(i, j)] matching index pairs."""
     n, m = len(sa), len(sb)
     NEG = float("-inf")
-    # M: eslesme ile biten, X: sa'da bosluk, Y: sb'de bosluk
+    # M: ending with a match, X: gap in sa, Y: gap in sb
     prevM = [NEG] * (m + 1)
     prevX = [NEG] * (m + 1)
     prevY = [NEG] * (m + 1)
     prevM[0] = 0.0
     for j in range(1, m + 1):
         prevX[j] = gap_open + gap_ext * (j - 1)
-    ptr = [bytearray(m + 1) for _ in range(n + 1)]  # 3 durum 2'ser bit
+    ptr = [bytearray(m + 1) for _ in range(n + 1)]  # 3 states, 2 bits each
     for j in range(1, m + 1):
-        ptr[0][j] = 0b010101  # hepsi X'ten
+        ptr[0][j] = 0b010101  # all from X
     for i in range(1, n + 1):
         curM = [NEG] * (m + 1)
         curX = [NEG] * (m + 1)
         curY = [NEG] * (m + 1)
         curY[0] = gap_open + gap_ext * (i - 1)
         row = ptr[i]
-        row[0] = 0b101010  # hepsi Y'den
+        row[0] = 0b101010  # all from Y
         ai = sa[i - 1]
         for j in range(1, m + 1):
             s = score(ai, sb[j - 1])
@@ -205,7 +206,7 @@ def align(sa, sb, gap_open=-11, gap_ext=-1):
                 best, src = prevY[j - 1], 2
             curM[j] = best + s
             code = src
-            # X : sa'da bosluk -> j ilerler
+            # X : gap in sa -> j advances
             o, e = curM[j - 1] + gap_open, curX[j - 1] + gap_ext
             o2 = curY[j - 1] + gap_open
             best, src = o, 0
@@ -215,7 +216,7 @@ def align(sa, sb, gap_open=-11, gap_ext=-1):
                 best, src = o2, 2
             curX[j] = best
             code |= src << 2
-            # Y : sb'de bosluk -> i ilerler
+            # Y : gap in sb -> i advances
             o, e = prevM[j] + gap_open, prevY[j] + gap_ext
             o2 = prevX[j] + gap_open
             best, src = o, 0
@@ -227,7 +228,7 @@ def align(sa, sb, gap_open=-11, gap_ext=-1):
             code |= src << 4
             row[j] = code
         prevM, prevX, prevY = curM, curX, curY
-    # geri izleme
+    # traceback
     i, j = n, m
     state = max(((prevM[m], 0), (prevX[m], 1), (prevY[m], 2)))[1]
     best_score = max(prevM[m], prevX[m], prevY[m])
@@ -255,16 +256,16 @@ def align(sa, sb, gap_open=-11, gap_ext=-1):
 
 
 # -----------------------------------------------------------------------------
-# zincir secimi + koprü kurma
+# chain selection + building the bridge
 # -----------------------------------------------------------------------------
 def best_chain_map(md_res, ref_chains, forced=None):
-    """Referansin hangi zinciri MD ile en iyi hizalaniyorsa onu secer."""
+    """Selects whichever chain of the reference aligns best with the MD."""
     sa = "".join(r.one for r in md_res)
     best = None
     cands = [forced] if forced else sorted(ref_chains)
     for ch in cands:
         if ch not in ref_chains:
-            sys.exit("HATA: referansta '%s' zinciri yok. Var olanlar: %s"
+            sys.exit("ERROR: no chain '%s' in the reference. Available: %s"
                      % (ch, ", ".join(sorted(ref_chains))))
         rr = ref_chains[ch]
         sb = "".join(r.one for r in rr)
@@ -280,7 +281,7 @@ def pair_stats(md_res, ref_res, pairs):
 
 
 # -----------------------------------------------------------------------------
-# etiketleme
+# labelling
 # -----------------------------------------------------------------------------
 def _nm(resname, num, short):
     """ARG224 ya da R224."""
@@ -291,7 +292,7 @@ def _nm(resname, num, short):
 
 
 def make_labeler(bridge, style, short):
-    """md_no + md_resname -> gosterim etiketi. Karsiligi yoksa MD etiketini dondurur."""
+    """md_no + md_resname -> display label. Returns the MD label if there is no counterpart."""
     def lab(md_num, md_resname):
         g = bridge.get(md_num)
         md_txt = _nm(md_resname, md_num, short)
@@ -310,12 +311,12 @@ HDR_RE = re.compile(r"^([A-Za-z]{2,4})(\d+)\|(.+)$")
 
 
 def rewrite_timeseries(path, lab, out):
-    """Sutun basliklarindaki 'ARG144|Hydrophobic|prolif' kismini ref numarasiyla yeniden yazar."""
+    """Rewrites the 'ARG144|Hydrophobic|prolif' part of the column headers with the ref number."""
     with open(path, newline="", encoding="utf-8-sig") as fh:
         rd = csv.reader(fh)
         rows = list(rd)
     if not rows:
-        print("atlandi (bos): %s" % path)
+        print("skipped (empty): %s" % path)
         return None
     hdr = rows[0]
     new, changed, miss = [], 0, []
@@ -336,14 +337,14 @@ def rewrite_timeseries(path, lab, out):
     dst = "%s_%s_ref.csv" % (out, base)
     with open(dst, "w", newline="", encoding="utf-8") as fh:
         csv.writer(fh).writerows(rows)
-    note = ", %d sutun karsiliksiz" % len(miss) if miss else ""
-    print("yazildi: %s  (%d sutun yeniden adlandirildi%s)" % (dst, changed, note))
+    note = ", %d columns unmatched" % len(miss) if miss else ""
+    print("written: %s  (%d columns renamed%s)" % (dst, changed, note))
     if miss:
-        print("   karsiliksiz: %s" % ", ".join(miss[:8]))
+        print("   unmatched: %s" % ", ".join(miss[:8]))
     return dst
 
 
-# ProLIF tip adlari -> makale dili
+# ProLIF type names -> paper wording
 TYPE_NAME = {
     "Anionic": "Salt bridge", "Cationic": "Salt bridge",
     "HBAcceptor": "H-bond", "HBDonor": "H-bond",
@@ -353,11 +354,11 @@ TYPE_NAME = {
     "CationPi": "cation–π", "XBAcceptor": "Halogen bond", "XBDonor": "Halogen bond",
     "MetalAcceptor": "Metal", "MetalDonor": "Metal", "WaterBridge": "Water bridge",
 }
-# ayni kalintida iki H-bag yonu varsa ayirt etmek icin
+# to tell apart two H-bond directions on the same residue
 TYPE_DIR = {"HBAcceptor": " (ligand acc.)", "HBDonor": " (ligand don.)",
            "Anionic": " (ligand −)", "Cationic": " (ligand +)",
            "XBAcceptor": " (ligand acc.)", "XBDonor": " (ligand don.)"}
-# renk koru dostu (Okabe-Ito) renkler
+# colour-blind friendly (Okabe-Ito) colours
 TYPE_COLOUR = {
     "Salt bridge": "#D55E00", "H-bond": "#0072B2", "Hydrophobic": "#E69F00",
     "vdW contact": "#999999", "π-stacking": "#009E73", "π-stacking (F2F)": "#009E73",
@@ -367,9 +368,9 @@ TYPE_COLOUR = {
 
 
 def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
-                 width_cm=17.0, color_mode="tip", order="doluluk", dpi=600,
+                 width_cm=17.0, color_mode="type", order="occupancy", dpi=600,
                  font="Arial", fontsize=7.0, show_occ=True, raw_names=False, md_only_sep=True):
-    """Zaman serisi + doluluk tablosundan makaleye uygun barkod sekli (ref etiketleriyle)."""
+    """Paper-ready barcode figure from the time series + occupancy table (with ref labels)."""
     try:
         import numpy as np
         import matplotlib
@@ -379,7 +380,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
         from matplotlib.colors import to_rgb
         from matplotlib.patches import Patch, Rectangle
     except ImportError as e:
-        print("figure atlandi: %s (matplotlib/numpy gerekli)" % e)
+        print("figure skipped: %s (matplotlib/numpy required)" % e)
         return
 
     with open(ts_path, newline="", encoding="utf-8-sig") as fh:
@@ -387,12 +388,12 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     with open(occ_path, newline="", encoding="utf-8-sig") as fh:
         occ = list(csv.DictReader(fh))
     if not ts or not occ:
-        print("figure atlandi: bos table")
+        print("figure skipped: empty table")
         return
 
     pcol, dcol = "doluluk_%s_%%" % primary, "docked_%s" % primary
     if pcol not in occ[0]:
-        print("figure atlandi: '%s' sutunu doluluk tablosunda yok" % pcol)
+        print("figure skipped: column '%s' is not in the occupancy table" % pcol)
         return
     has_docked = dcol in occ[0]
 
@@ -421,17 +422,17 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     if not keep:
         keep = occ[:10]
     in_dock = (lambda r: r.get(dcol) == "evet") if has_docked else (lambda r: True)
-    if order == "kalinti":
+    if order == "residue":
         keep.sort(key=lambda r: (not in_dock(r), resnum(r)[1] or 0, -fnum(r[pcol])))
     else:
         keep.sort(key=lambda r: (not in_dock(r), -fnum(r[pcol])))
 
-    # --- yazi tipi
+    # --- font
     fams = [f.name for f in font_manager.fontManager.ttflist]
     fam = font if font in fams else next((f for f in ("Arial", "Helvetica", "Liberation Sans",
                                                        "DejaVu Sans") if f in fams), "sans-serif")
     if fam != font:
-        print("not: '%s' yazi tipi bulunamadi, '%s' kullanildi" % (font, fam))
+        print("note: font '%s' not found, '%s' used instead" % (font, fam))
     plt.rcParams.update({"font.family": fam, "font.size": fontsize, "pdf.fonttype": 42,
                          "ps.fonttype": 42, "svg.fonttype": "none", "axes.linewidth": 0.6,
                          "xtick.major.width": 0.6, "ytick.major.width": 0.6})
@@ -452,7 +453,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
         occs.append(fnum(r[pcol]))
         dock.append(r.get(dcol, "bilinmiyor") if has_docked else None)
 
-    # gorunen tip adi; ayni kalintida ayni ada dusen iki tip varsa yon ekle
+    # displayed type name; if two types fall on the same name in the same residue, add the direction
     disp = [t if raw_names else TYPE_NAME.get(t, t) for t in tips]
     seen = {}
     for i, (rl, d) in enumerate(zip(res_lbl, disp)):
@@ -464,7 +465,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     base_disp = [TYPE_NAME.get(t, t) for t in tips]
 
     def colour(i):
-        if color_mode == "siyah":
+        if color_mode == "black":
             return (0.0, 0.0, 0.0)
         return to_rgb(TYPE_COLOUR.get(base_disp[i], "#444444"))
 
@@ -476,9 +477,9 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     dt = float(np.median(np.diff(times))) if nt > 1 else 1.0
     x0, x1 = times[0] - dt / 2, times[-1] + dt / 2
 
-    # --- yerlesim
+    # --- layout
     cm = 1 / 2.54
-    row_h = 0.42  # cm / satir
+    row_h = 0.42  # cm / row
     height = max(4.0, row_h * nr + 2.6)
     ratios, axes_names = [], []
     if has_docked:
@@ -487,7 +488,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     ratios.append(30.0)
     axes_names.append("md")
     if show_occ:
-        ratios += [1.6, 5.0]          # bosluk + doluluk cubugu
+        ratios += [1.6, 5.0]          # gap + occupancy bar
         axes_names += ["gap", "occ"]
     fig, axs = plt.subplots(1, len(ratios), figsize=(width_cm * cm, height * cm), sharey=True,
                             gridspec_kw={"width_ratios": ratios, "wspace": 0.04})
@@ -505,13 +506,13 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     for y in range(1, nr):
         ax.axhline(y, color="#DDDDDD", lw=0.4)
 
-    # gruplar arasi ayirici: docked'ta olanlar / yalnizca MD'de olanlar
+    # separator between groups: present in docked / only in MD
     n_dk = sum(1 for d in dock if d == "evet") if has_docked else 0
     if has_docked and md_only_sep and 0 < n_dk < nr:
         for a_ in axs:
             a_.axhline(n_dk, color="black", lw=0.9)
 
-    # docked sutunu
+    # docked column
     if has_docked:
         axd = A["dock"]
         axd.set_xlim(0, 1)
@@ -534,7 +535,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     else:
         lab_ax = ax
 
-    # doluluk cubugu
+    # occupancy bar
     if show_occ:
         axo = A["occ"]
         cols = [colour(i) for i in range(nr)]
@@ -552,7 +553,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     lab_ax.set_yticklabels(["%s  %s" % (r_, d_) for r_, d_ in zip(res_lbl, disp)])
     lab_ax.tick_params(axis="y", length=0)
 
-    # gosterge (yalnizca kullanilan tipler)
+    # legend (only the types in use)
     if color_mode != "siyah":
         used = []
         for d in base_disp:
@@ -563,7 +564,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
                   ncol=len(handles), frameon=False, handlelength=1.0, handleheight=0.8,
                   columnspacing=1.2, borderaxespad=0.2)
 
-    fn = "%s_etkilesim_makale" % out
+    fn = "%s_interactions_paper" % out
     fig.savefig(fn + ".pdf", bbox_inches="tight")
     fig.savefig(fn + ".svg", bbox_inches="tight")
     fig.savefig(fn + ".png", dpi=dpi, bbox_inches="tight")
@@ -574,88 +575,88 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     except Exception:
         ext = "pdf / .svg / .png"
     plt.close(fig)
-    print("yazildi: %s.%s  (%d satir, %.1f x %.1f cm, %d dpi)" % (fn, ext, nr, width_cm, height, dpi))
+    print("written: %s.%s  (%d rows, %.1f x %.1f cm, %d dpi)" % (fn, ext, nr, width_cm, height, dpi))
 
 
 # -----------------------------------------------------------------------------
-# ana akis
+# main flow
 # -----------------------------------------------------------------------------
 def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--md", required=True, help="MD sisteminin PDB'si (tablolardakiyle ayni numaralar)")
-    p.add_argument("--ref", required=True, nargs="+", help="referans kristal PDB(ler)")
+    p.add_argument("--md", required=True, help="PDB of the MD system (same numbers as in the tables)")
+    p.add_argument("--ref", required=True, nargs="+", help="reference crystal PDB(s)")
     p.add_argument("--ref-name", nargs="+", default=None,
-                   help="her referans icin short ad (varsayilan: dosya adi)")
-    p.add_argument("--md-chain", default=None, help="MD'de kullanilacak zincir (varsayilan: en uzun)")
+                   help="short name for each reference (default: file name)")
+    p.add_argument("--md-chain", default=None, help="chain to use in the MD (default: the longest)")
     p.add_argument("--ref-chain", nargs="+", default=None,
-                   help="her referans icin zincir (varsayilan: en iyi hizalanan)")
+                   help="chain for each reference (default: the best aligning one)")
     p.add_argument("--table", nargs="*", default=[],
-                   help="ref numarasi eklenecek CSV tablolari (doluluk / docked_karsilastirma)")
+                   help="CSV tables to add the ref number to (occupancy / docked comparison)")
     p.add_argument("--check", nargs="*", default=[],
-                   help="referans numaralandirmasinda beklenen kalintilar, or. R118 D151 Y406")
+                   help="residues expected in the reference numbering, e.g. R118 D151 Y406")
     p.add_argument("--check-ref", default=None,
-                   help="--check hangi referansa gore (varsayilan: ilk referans)")
+                   help="which reference --check refers to (default: first reference)")
     p.add_argument("--main-ref", default=None,
-                   help="'kalinti_ref' sutunu, zaman serisi basliklari ve figure etiketleri icin "
-                        "kullanilacak referans (varsayilan: ilk referans)")
+                   help="reference to use for the 'kalinti_ref' column, the time series headers and the figure "
+                        "labels (default: first reference)")
     p.add_argument("--label", choices=["ref", "ref_md", "md_ref"], default="ref",
-                   help="label bicimi: ref=ARG224, ref_md=ARG224 (ARG144), md_ref=ARG144 (ARG224)")
+                   help="label format: ref=ARG224, ref_md=ARG224 (ARG144), md_ref=ARG144 (ARG224)")
     p.add_argument("--short", action="store_true",
-                   help="tek harfli gosterim (ARG224 yerine R224)")
+                   help="one-letter notation (R224 instead of ARG224)")
     p.add_argument("--time-series", nargs="*", default=[],
-                   help="sutun BASLIKLARI 'KALINTI###|etkilesim|olcut' bicimli CSV(ler); "
-                        "basliklar ana referansa gore yeniden yazilir")
+                   help="CSV(s) whose column HEADERS have the form 'RESIDUE###|interaction|measure'; "
+                        "headers are rewritten according to the main reference")
     p.add_argument("--figure", action="store_true",
-                   help="zaman serisinden barkod sekli yeniden cizilir (ref etiketleriyle). "
-                        "--time-series ve doluluk tablosu (--table) gerekir")
+                   help="redraw the barcode figure from the time series (with ref labels). "
+                        "requires --time-series and an occupancy table (--table)")
     p.add_argument("--figure-primary", choices=["prolif", "plip"], default="prolif",
-                   help="sekilde kullanilacak olcut seti (varsayilan: prolif)")
+                   help="measure set to use in the figure (default: prolif)")
     p.add_argument("--figure-min-occupancy", type=float, default=10.0,
-                   help="sekle alinacak en dusuk doluluk %% (docked'da olanlar her halukarda girer)")
+                   help="lowest occupancy %% to include in the figure (those present in docked are always included)")
     p.add_argument("--figure-width", type=float, default=17.0,
-                   help="figure genisligi cm (tek sutun ~8.5, cift sutun ~17; varsayilan 17)")
-    p.add_argument("--figure-colour", choices=["tip", "siyah"], default="tip",
-                   help="tip=etkilesim tipine gore renkli (varsayilan), siyah=siyah-beyaz")
-    p.add_argument("--figure-order", choices=["doluluk", "kalinti"], default="doluluk",
-                   help="satir sirasi: doluluga gore ya da kalinti numarasina gore")
-    p.add_argument("--figure-dpi", type=int, default=600, help="PNG/TIFF cozunurlugu (varsayilan 600)")
-    p.add_argument("--figure-font", default="Arial", help="yazi tipi (varsayilan Arial)")
-    p.add_argument("--figure-fontsize", type=float, default=7.0, help="yazi boyutu pt (varsayilan 7)")
+                   help="figure width in cm (single column ~8.5, double column ~17; default 17)")
+    p.add_argument("--figure-colour", choices=["type", "black"], default="type",
+                   help="tip=coloured by interaction type (default), siyah=black and white")
+    p.add_argument("--figure-order", choices=["occupancy", "residue"], default="occupancy",
+                   help="row order: by occupancy (doluluk) or by residue number (kalinti)")
+    p.add_argument("--figure-dpi", type=int, default=600, help="PNG/TIFF resolution (default 600)")
+    p.add_argument("--figure-font", default="Arial", help="font (default Arial)")
+    p.add_argument("--figure-fontsize", type=float, default=7.0, help="font size in pt (default 7)")
     p.add_argument("--figure-no-occupancy", action="store_true",
-                   help="sagdaki doluluk cubugunu cizme")
+                   help="do not draw the occupancy bar on the right")
     p.add_argument("--figure-raw-name", action="store_true",
-                   help="ProLIF tip adlarini oldugu gibi yaz (HBAcceptor, Anionic...)")
+                   help="write the ProLIF type names as they are (HBAcceptor, Anionic...)")
     p.add_argument("--min-identity", type=float, default=25.0,
-                   help="bu yuzdenin altinda hizalama guvenilmez sayilir ve uyarilir")
-    p.add_argument("-o", "--out", default="koprü", help="cikti on eki")
+                   help="below this percentage the alignment is considered unreliable and a warning is printed")
+    p.add_argument("-o", "--out", default="bridge", help="output prefix")
     a = p.parse_args()
 
     names = a.ref_name or [os.path.splitext(os.path.basename(x))[0] for x in a.ref]
     if len(names) != len(a.ref):
-        sys.exit("HATA: --ref-name sayisi --ref sayisiyla ayni olmali.")
+        sys.exit("ERROR: the number of --ref-name values must match the number of --ref values.")
     refch = a.ref_chain or [None] * len(a.ref)
     if len(refch) != len(a.ref):
-        sys.exit("HATA: --ref-chain sayisi --ref sayisiyla ayni olmali.")
+        sys.exit("ERROR: the number of --ref-chain values must match the number of --ref values.")
 
     # --- MD
     md_chains = read_pdb_chains(a.md)
     if a.md_chain:
         if a.md_chain not in md_chains:
-            sys.exit("HATA: MD'de '%s' zinciri yok. Var olanlar: %s"
+            sys.exit("ERROR: no chain '%s' in the MD. Available: %s"
                      % (a.md_chain, ", ".join(sorted(md_chains))))
         md_res = md_chains[a.md_chain]
     else:
         md_res = max(md_chains.values(), key=len)
     md_res.sort(key=lambda r: (r.num, r.icode))
-    print("MD : %s  ->  %d kalinti, numara araligi %d-%d, zincir '%s'"
+    print("MD : %s  ->  %d residues, number range %d-%d, chain '%s'"
           % (os.path.basename(a.md), len(md_res), md_res[0].num, md_res[-1].num, md_res[0].chain))
     if len(md_chains) > 1:
-        print("     (uyari: %d zincir var, '%s' kullanildi; --md-chain ile degistir)"
+        print("     (warning: %d chains present, '%s' used; change it with --md-chain)"
               % (len(md_chains), md_res[0].chain))
 
-    # --- her referans icin koprü
-    bridges = {}   # ad -> {md_num: (ref_numstr, ref_name, ayni_mi)}
+    # --- bridge for each reference
+    bridges = {}   # name -> {md_num: (ref_numstr, ref_name, same_aa)}
     report = []
     for path, nm, fch in zip(a.ref, names, refch):
         rc = read_pdb_chains(path)
@@ -671,17 +672,17 @@ def main():
                 shifts[r.num - m.num] = shifts.get(r.num - m.num, 0) + 1
         bridges[nm] = mp
         top = sorted(shifts.items(), key=lambda kv: -kv[1])[:4]
-        shift_txt = ", ".join("%+d (%d kalinti)" % (k, v) for k, v in top)
-        print("REF: %-10s %s  zincir '%s'  %d/%d eslesme, ozdeslik %%%.1f"
+        shift_txt = ", ".join("%+d (%d residues)" % (k, v) for k, v in top)
+        print("REF: %-10s %s  chain '%s'  %d/%d matches, identity %%%.1f"
               % (nm, os.path.basename(path), ch, npair, len(ref_res), pct))
-        print("     kayma dagilimi: %s" % (shift_txt or "-"))
+        print("     offset distribution: %s" % (shift_txt or "-"))
         if pct < a.min_identity:
-            print("     !! UYARI: ozdeslik dusuk, bu hizalamaya guvenme. Yapisal hizalama kullan.")
+            print("     !! WARNING: identity is low, do not trust this alignment. Use structural alignment.")
         if len(shifts) > 1:
-            print("     not: kayma sabit degil -> sabit bir offset ile donusturmek YANLIS olurdu.")
+            print("     note: the offset is not constant -> converting with one fixed offset would be WRONG.")
         report.append((nm, pct, npair))
 
-    # --- koprü tablosu
+    # --- bridge table
     bpath = "%s_residue_bridge.csv" % a.out
     cols = ["md_no", "md_kalinti"]
     for nm in names:
@@ -695,29 +696,29 @@ def main():
                 g = bridges[nm].get(m.num)
                 row += [g[0], g[1], "evet" if g[2] else "hayir"] if g else ["", "", ""]
             w.writerow(row)
-    print("\nyazildi: %s" % bpath)
+    print("\nwritten: %s" % bpath)
 
-    # --- check listesi
+    # --- check list
     if a.check:
         knm = a.check_ref or names[0]
         if knm not in bridges:
-            sys.exit("HATA: --check-ref '%s' referanslar arasinda yok." % knm)
+            sys.exit("ERROR: --check-ref '%s' is not among the references." % knm)
         rev = {}
         for mnum, (rnum, rname, same) in bridges[knm].items():
             rev[rnum] = (mnum, rname, same)
         md_by_num = {r.num: r for r in md_res}
-        print("\nAKTIF BOLGE KONTROL LISTESI (%s numaralandirmasi)" % knm)
+        print("\nACTIVE SITE CHECK LIST (%s numbering)" % knm)
         bad = 0
         for tok in a.check:
             mt = re.match(r"^([A-Za-z])(\d+[A-Za-z]?)$", tok.strip())
             if not mt:
-                print("  %-7s  ? bicim taninmadi (ornek: R118)" % tok)
+                print("  %-7s  ? format not recognised (example: R118)" % tok)
                 bad += 1
                 continue
             exp_one, rnum = mt.group(1).upper(), mt.group(2)
             hit = rev.get(rnum)
             if not hit:
-                print("  %-7s  -> MD'de karsiligi YOK (hizalamada bosluk)" % tok)
+                print("  %-7s  -> NO counterpart in the MD (gap in the alignment)" % tok)
                 bad += 1
                 continue
             mnum, rname, _ = hit
@@ -729,32 +730,32 @@ def main():
                 bad += 1
             extra = ""
             if not ok_ref:
-                extra += "  [referansta %s var, %s beklendi]" % (rname, ONE2THREE.get(exp_one, exp_one))
+                extra += "  [reference has %s, %s was expected]" % (rname, ONE2THREE.get(exp_one, exp_one))
             if ok_ref and not ok_md:
-                extra += "  [MD'de %s -> mutasyon mu?]" % mres.name
+                extra += "  [MD has %s -> a mutation?]" % mres.name
             print("  %s%-7s -> MD %s%d%s" % (flag, tok, mres.name, mres.num, extra))
         if bad:
-            print("  %d satirda sorun var. Hizalamayi ya da --check listesini gozden gecir." % bad)
+            print("  %d rows have problems. Review the alignment or the --check list." % bad)
         else:
-            print("  hepsi tutuyor; hizalama aktif bolgede guvenilir.")
+            print("  all match; the alignment is reliable in the active site.")
 
-    # --- ana referans ve etiketleyici
+    # --- main reference and labeller
     anm = a.main_ref or names[0]
     if anm not in bridges:
-        sys.exit("HATA: --main-ref '%s' referanslar arasinda yok." % anm)
+        sys.exit("ERROR: --main-ref '%s' is not among the references." % anm)
     lab = make_labeler(bridges[anm], a.label, a.short)
     if len(names) > 1 or a.label != "ref" or a.short:
-        print("\netiketler '%s' referansina gore, bicim '%s'%s"
-              % (anm, a.label, ", tek harfli" if a.short else ""))
+        print("\nlabels according to reference '%s', format '%s'%s"
+              % (anm, a.label, ", one-letter" if a.short else ""))
 
-    # --- tablolari zenginlestir
+    # --- enrich the tables
     occ_out = None
     for t in a.table:
         d = enrich_table(t, bridges, names, a.out, lab)
-        if occ_out is None and d and "doluluk" in os.path.basename(t).lower():
+        if occ_out is None and d and "occupancy" in os.path.basename(t).lower():
             occ_out = d
 
-    # --- zaman serisi basliklari
+    # --- time series headers
     ts_out = None
     for t in a.time_series:
         d = rewrite_timeseries(t, lab, a.out)
@@ -764,13 +765,13 @@ def main():
     # --- figure
     if a.figure:
         if not ts_out:
-            print("figure atlandi: --time-series verilmedi")
+            print("figure skipped: --time-series was not given")
         elif not a.table:
-            print("figure atlandi: doluluk tablosu (--table) verilmedi")
+            print("figure skipped: occupancy table (--table) was not given")
         else:
             src = None
             for t in a.table:
-                if "doluluk" in os.path.basename(t).lower():
+                if "occupancy" in os.path.basename(t).lower():
                     src = t
                     break
             plot_barcode(ts_out, src or a.table[0], lab, a.out,
@@ -785,7 +786,7 @@ def enrich_table(path, bridges, names, out, lab=None):
     with open(path, newline="", encoding="utf-8-sig") as fh:
         rows = list(csv.DictReader(fh))
     if not rows:
-        print("atlandi (bos): %s" % path)
+        print("skipped (empty): %s" % path)
         return
     cols = list(rows[0].keys())
     has_no = "kalinti_no" in cols
@@ -825,8 +826,8 @@ def enrich_table(path, bridges, names, out, lab=None):
         w.writeheader()
         for r in rows:
             w.writerow(r)
-    print("yazildi: %s  (%d satir%s)"
-          % (dst, len(rows), ", %d karsiliksiz hucre" % miss if miss else ""))
+    print("written: %s  (%d rows%s)"
+          % (dst, len(rows), ", %d unmatched cells" % miss if miss else ""))
     return dst
 
 
