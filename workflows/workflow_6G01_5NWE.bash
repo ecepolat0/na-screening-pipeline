@@ -18,7 +18,7 @@
 #         * LIG'den sonra geldikleri icin solvate'in sulariyla BITISIK olurlar
 #           (yoksa genion "SOL grubu surekli degil" hatasi verir)
 #         * genion'a sadece BULK sular verilir -> kristal su iyonla DEGISEMEZ
-#         * atom numaralari xw_range.txt'e yazilir (kontrol ve analiz icin)
+#         * atom numaralari xw_range.txt'e yazilir (check ve analiz icin)
 #         * dengeleme boyunca KISITSIZ (POSRES_WATER tum sulara uygulanacagi
 #           icin kullanilmiyor); kristal pozdan basladiklari icin sorun olmaz
 #     - Yapisal Ca2+ pdb2gmx'e VERILMIYOR (sessizce dusurebiliyor), ayri
@@ -27,7 +27,7 @@
 #
 #   ONCE SU UCU:
 #     1) Mac terminali zsh ise once  bash  yaz ve Enter'a bas.
-#        (zsh '#' ile baslayan yorum satirlarini komut sanip hata verir.)
+#        (zsh '#' ile baslayan yorum satirlarini command sanip hata verir.)
 #     2) Her sistem icin AYRI proje klasoru, icinde:
 #          ./raw/   <- 6G01.pdb  (veya 5NWE.pdb)  RCSB "Legacy PDB Format"
 #          ./mdp/   <- em.mdp nvt.mdp npt.mdp npt-norest.mdp md.mdp
@@ -541,7 +541,7 @@ print(f"Ca2+               : {nca}")
 print(f"LIG atom           : {len(lig)}")
 print(f"kristal su (SOL)   : {nxw}   <- [0.5]'teki cep suyu sayisiyla AYNI OLMALI")
 print(f"kristal su atomlari: {xw_first}-{xw_last}  (xw_range.txt)")
-print(f"LIG-protein en kisa: {d:.3f} nm   <- 0.25-0.40 OLMALI (cepte)")
+print(f"LIG-protein en short: {d:.3f} nm   <- 0.25-0.40 OLMALI (cepte)")
 PYEOF
 
 python3 tools/build_system.py

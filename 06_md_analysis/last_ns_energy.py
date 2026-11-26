@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-gmx_MMPBSA FINAL.csv dosyasından son X ns'lik bölümün enerjilerini hesaplar.
+Computes the energies of the last X ns from a gmx_MMPBSA FINAL.csv file.
 
-Kullanım örnekleri:
-  # Simülasyon 100 ns, analiz edilen frame'ler tüm simülasyonu kapsıyor:
+Usage examples:
+  # 100 ns simulation, the analysed frames cover the whole run:
   python last_ns_energy.py FINAL.csv --total-ns 100 --last-ns 20
 
-  # Frame'ler arası süre biliniyorsa (ör. 40 ps):
+  # if the spacing between frames is known (e.g. 40 ps):
   python last_ns_energy.py FINAL.csv --dt-ps 40 --last-ns 20
 
-  # Doğrudan son N frame:
+  # the last N frames directly:
   python last_ns_energy.py FINAL.csv --last-frames 500
 
-Çıktı: ekrana tablo + <prefix>_summary.csv (+ isteğe bağlı grafik)
+Output: a table on screen + <prefix>_summary.csv (+ an optional plot)
 """
 import argparse
 import sys
@@ -23,7 +23,7 @@ KT_298 = 0.0019872041  # kcal/(mol*K)
 
 
 def read_sections(path):
-    """CSV'deki Complex / Receptor / Ligand / Delta bölümlerini DataFrame olarak okur."""
+    """Reads the Complex / Receptor / Ligand / Delta sections of the CSV as DataFrames."""
     sections, name, header, rows = {}, None, None, []
 
     def flush():
@@ -47,12 +47,12 @@ def read_sections(path):
                 if len(parts) == len(header):
                     rows.append(parts)
             else:
-                # başka bir yöntem bloğu (ör. "POISSON BOLTZMANN:") başlarsa
+                # stop if another method block starts (e.g. "POISSON BOLTZMANN:")
                 flush()
                 name, header, rows = None, None, []
     flush()
     if not sections:
-        sys.exit("CSV içinde 'Energy Terms' bölümü bulunamadı.")
+        sys.exit("No 'Energy Terms' section found in the CSV.")
     return sections
 
 
@@ -70,28 +70,28 @@ def interaction_entropy(e_int, temp):
     kt = KT_298 * temp
     de = e_int - e_int.mean()
     a = de / kt
-    amax = a.max()  # sayısal taşmayı önlemek için log-sum-exp
+    amax = a.max()  # log-sum-exp, to avoid numerical overflow
     return kt * (amax + np.log(np.mean(np.exp(a - amax)))), e_int.std()
 
 
 def c2_entropy(e_int, temp):
-    """C2 yaklaşımı: -TΔS = σ² / (2kT)."""
+    """The C2 approximation: -TΔS = σ² / (2kT)."""
     kt = KT_298 * temp
     return e_int.var() / (2 * kt)
 
 
 def main():
-    p = argparse.ArgumentParser(description="gmx_MMPBSA CSV -> son X ns enerji ortalamaları")
+    p = argparse.ArgumentParser(description="gmx_MMPBSA CSV -> mean energies over the last X ns")
     p.add_argument("csv")
     g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--total-ns", type=float, help="Frame'lerin kapsadığı toplam simülasyon süresi (ns)")
-    g.add_argument("--dt-ps", type=float, help="Ardışık iki frame arası süre (ps)")
-    g.add_argument("--last-frames", type=int, help="Doğrudan son N frame'i kullan")
-    p.add_argument("--last-ns", type=float, default=20.0, help="Son kaç ns (varsayılan 20)")
-    p.add_argument("--temp", type=float, default=298.15, help="Sıcaklık K (varsayılan 298.15)")
-    p.add_argument("--blocks", type=int, default=5, help="Block SEM için blok sayısı (varsayılan 5)")
-    p.add_argument("--out", default="last_ns", help="Çıktı dosyası öneki")
-    p.add_argument("--plot", action="store_true", help="ΔTOTAL zaman grafiği çiz (matplotlib gerekir)")
+    g.add_argument("--total-ns", type=float, help="Total simulation time the frames span (ns)")
+    g.add_argument("--dt-ps", type=float, help="Time between two consecutive frames (ps)")
+    g.add_argument("--last-frames", type=int, help="Use the last N frames directly")
+    p.add_argument("--last-ns", type=float, default=20.0, help="How many ns at the end (default 20)")
+    p.add_argument("--temp", type=float, default=298.15, help="Temperature in K (default 298.15)")
+    p.add_argument("--blocks", type=int, default=5, help="Number of blocks for the block SEM (default 5)")
+    p.add_argument("--out", default="last_ns", help="Output file prefix")
+    p.add_argument("--plot", action="store_true", help="Draw a ΔTOTAL time plot (requires matplotlib)")
     a = p.parse_args()
 
     sec = read_sections(a.csv)
@@ -106,10 +106,10 @@ def main():
     n_last = min(max(n_last, 2), n)
     start = n - n_last
 
-    print(f"Toplam frame: {n}")
+    print(f"Total frames: {n}")
     if dt_ns:
-        print(f"Frame aralığı: {dt_ns*1000:.2f} ps  ->  son {a.last_ns:g} ns = {n_last} frame")
-    print(f"Kullanılan frame'ler: {start + 1} - {n}  ({n_last} frame)\n")
+        print(f"Frame spacing: {dt_ns*1000:.2f} ps  ->  last {a.last_ns:g} ns = {n_last} frames")
+    print(f"Frames used: {start + 1} - {n}  ({n_last} frames)\n")
 
     rows = []
     for name, df in sec.items():
@@ -130,12 +130,12 @@ def main():
         dl = sec["Delta"].iloc[start:]
         dtot = dl["TOTAL"].values
         dH, dH_sem = dtot.mean(), block_sem(dtot, a.blocks)
-        # Gaz fazı etkileşim enerjisi (ΔVDW + ΔEEL = ΔGGAS; bağlı terimler sıfır)
+        # Gas-phase interaction energy (ΔVDW + ΔEEL = ΔGGAS; the bonded terms are zero)
         e_int = (dl["VDWAALS"] + dl["EEL"]).values
         ie, sigma = interaction_entropy(e_int, a.temp)
         c2 = c2_entropy(e_int, a.temp)
 
-        print("=== Bağlanma serbest enerjisi (son bölüm) ===")
+        print("=== Binding free energy (last section) ===")
         print(f"ΔH (ΔTOTAL)            : {dH:8.2f} ± {dH_sem:.2f} (block SEM) kcal/mol")
         print(f"σ(ΔE_int)              : {sigma:8.2f} kcal/mol")
         print(f"-TΔS (Interaction Ent.): {ie:8.2f}")
@@ -143,8 +143,8 @@ def main():
         print(f"ΔG (ΔH + IE)           : {dH + ie:8.2f}")
         print(f"ΔG (ΔH + C2)           : {dH + c2:8.2f}")
         if sigma > 3.6:
-            print("\nUYARI: σ(ΔE_int) > 3.6 kcal/mol -> IE/C2 entropi değerleri güvenilir değil.\n"
-                  "       Çoğu çalışmada bu durumda sadece ΔTOTAL (ΔH) raporlanır.")
+            print("\nWARNING: σ(ΔE_int) > 3.6 kcal/mol -> the IE/C2 entropy values are not reliable.\n"
+                  "       In that case most studies report ΔTOTAL (ΔH) only.")
         for t, v in [("ΔH", dH), ("-TΔS_IE", ie), ("-TΔS_C2", c2),
                      ("ΔG_IE", dH + ie), ("ΔG_C2", dH + c2), ("sigma_Eint", sigma)]:
             rows.append(dict(Section="Binding", Term=t, Average=v, Frames=n_last))
@@ -155,19 +155,19 @@ def main():
             x = np.arange(n) * dt_ns if dt_ns else np.arange(1, n + 1)
             fig, ax = plt.subplots(figsize=(8, 4))
             ax.plot(x, full, lw=0.6, color="0.6", label="ΔTOTAL")
-            ax.plot(x[start:], full[start:], lw=0.6, color="C0", label=f"son bölüm")
+            ax.plot(x[start:], full[start:], lw=0.6, color="C0", label=f"last section")
             ax.axhline(dH, color="C3", ls="--", label=f"ort. = {dH:.2f}")
-            ax.set_xlabel("Zaman (ns)" if dt_ns else "Frame")
+            ax.set_xlabel("Time (ns)" if dt_ns else "Frame")
             ax.set_ylabel("ΔTOTAL (kcal/mol)")
             ax.legend()
             fig.tight_layout()
             fig.savefig(f"{a.out}_dTOTAL.png", dpi=200)
-            print(f"\nGrafik: {a.out}_dTOTAL.png")
+            print(f"\nPlot: {a.out}_dTOTAL.png")
 
     pd.DataFrame(rows).to_csv(f"{a.out}_summary.csv", index=False, float_format="%.4f")
-    print(f"Özet: {a.out}_summary.csv")
+    print(f"Summary: {a.out}_summary.csv")
 
-    # ---- Kompakt tablo: sadece bağlanma terimleri, "ortalama ± SD" ----
+    # ---- Compact table: binding terms only, "mean ± SD" ----
     if "Delta" in sec:
         dl = sec["Delta"].iloc[start:]
         terms = [("VDWAALS", "ΔE_vdW"), ("EEL", "ΔE_ele"), ("EGB", "ΔG_GB"),
@@ -178,9 +178,9 @@ def main():
                 for c, lab in terms]
         comp_df = pd.DataFrame(comp)
         comp_df.to_csv(f"{a.out}_compact.csv", index=False, encoding="utf-8-sig")
-        print(f"\n=== Kompakt tablo (kcal/mol, son {n_last} frame) ===")
+        print(f"\n=== Compact table (kcal/mol, last {n_last} frames) ===")
         print(comp_df[["Term", "Mean ± SD"]].to_string(index=False))
-        print(f"Kompakt tablo: {a.out}_compact.csv")
+        print(f"Compact table: {a.out}_compact.csv")
 
 
 if __name__ == "__main__":

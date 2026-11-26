@@ -7,22 +7,22 @@ Kurulum:
 
 Onerilen is akisi:
     1) PLIP'e verilecek kareyi bu betikle yaz (numaralar, zincirler, HETATM, HIS adlari duzgun olur):
-         python etkilesim_doluluk.py -s prot_lig.tpr -f fit.xtc -l LIG --kare-yaz 85.0 -o kompleks1
+         python interaction_occupancy.py -s prot_lig.tpr -f fit.xtc -l LIG --write-frame 85.0 -o kompleks1
     2) O PDB uzerinde PLIP calistir:
-         plip -f kompleks1_kare.pdb -x -o plip_out
+         plip -f kompleks1_frame.pdb -x -o plip_out
     3) Karsilastir:
-         python etkilesim_doluluk.py -s prot_lig.tpr -f fit.xtc -l LIG --begin 20 --step 10 \
-             --plip plip_out/kompleks1_kare_report.xml --plip-pdb kompleks1_kare.pdb -o kompleks1
+         python interaction_occupancy.py -s prot_lig.tpr -f fit.xtc -l LIG --begin 20 --step 10 \
+             --plip plip_out/kompleks1_kare_report.xml --plip-pdb kompleks1_frame.pdb -o kompleks1
 
 Iki olcut seti ayni anda hesaplanir:
     plip    PLIP'in esikleri ve hidrofobik atom tanimi (PLIP baglari bununla izlenir)
     prolif  ProLIF varsayilanlari (daha siki H-bagi/iyonik olcutleri)
 
 Ciktilar (-o on ekiyle):
-    *_plip_karsilastirma.csv  PLIP'teki her etkilesimin MD'deki durumu
-    *_doluluk.csv             MD'de gorulen tum etkilesimler, iki olcut icin doluluk yuzdesi
-    *_zaman_serisi.csv        kare kare var/yok tablosu
-    *_etkilesim.pdf / .png    zaman boyunca etkilesim seridi
+    *_plip_comparison.csv  PLIP'teki her etkilesimin MD'deki durumu
+    *_occupancy.csv             MD'de gorulen tum etkilesimler, iki olcut icin doluluk yuzdesi
+    *_time_series.csv        kare kare var/yok tablosu
+    *_interactions.pdf / .png    zaman boyunca etkilesim seridi
     *_log.txt                 kullanilan parametreler, olcutler, kontroller ve tum uyarilar
 
 Betik neleri kendisi duzeltir, neleri duzeltemez:  *_log.txt dosyasinin sonundaki
@@ -197,7 +197,7 @@ def parse_args():
                    help="PLIP'e verilen yapi (MD'den alinmis kare). Verilirse ayni yapida ProLIF'in "
                         "PLIP baglarini gorup gormedigi sinanir (tanim farki kontrolu)")
     p.add_argument("--offset", type=int, default=0, help="MD kalinti no = PLIP kalinti no + offset")
-    p.add_argument("--kare-yaz", type=float, default=None, metavar="NS",
+    p.add_argument("--write-frame", type=float, default=None, metavar="NS",
                    help="verilen zamana en yakin kareyi PLIP'e uygun PDB olarak yaz ve cik")
     p.add_argument("-o", "--out", default="etkilesim", help="cikti on eki")
     p.add_argument("--jobs", type=int, default=None, help="islemci sayisi (varsayilan: otomatik)")
@@ -373,7 +373,7 @@ def select_groups(u, a):
 def pocket_selection(u, prot_all, lig, cutoff):
     prot = u.select_atoms(f"protein and byres around {cutoff} group ligand", ligand=lig)
     if len(prot) == 0:
-        die("ligandin cevresinde protein atomu yok. PBC duzeltmesini kontrol et (ligand baska bir kutu goruntusunde olabilir).")
+        die("ligandin cevresinde protein atomu yok. PBC duzeltmesini check et (ligand baska bir kutu goruntusunde olabilir).")
     other = u.select_atoms("(around 5.0 group ligand) and not protein and not group ligand", ligand=lig)
     if len(other):
         cnt = collections.Counter(other.residues.resnames)
@@ -522,7 +522,7 @@ def run_fingerprint(traj, lig, prot, criteria, jobs, label2res, n_expected):
     fp.run(traj, lig, prot, n_jobs=jobs, progress=False)
     df = fp.to_dataframe()
     if df.empty:
-        die("hic etkilesim bulunamadi. Ligand secimini ve PBC duzeltmesini kontrol et.")
+        die("hic etkilesim bulunamadi. Ligand secimini ve PBC duzeltmesini check et.")
     if len(df) != n_expected:
         die(f"{n_expected} kare istendi, {len(df)} kare islendi. --jobs 1 ile tekrar dene.")
     df = df.T.groupby(level=["protein", "interaction"]).any().T.astype(bool)
@@ -592,7 +592,7 @@ def read_plip(xml_path, want, lig_names):
         cnt = collections.Counter(s["hetid"] for s in fake)
         warn("PLIP " + ", ".join(f"{v} adet {k}" for k, v in cnt.items()) + " kalintisini LIGAND saymis (standart disi ad). "
              "Bu kalintilar PLIP'te protein olarak degerlendirilmedi; ligandin onlarla etkilesimleri PLIP raporunda YOK. "
-             "PLIP'i --kare-yaz ile yazilan PDB uzerinde yeniden calistir.")
+             "PLIP'i --write-frame ile yazilan PDB uzerinde yeniden calistir.")
     if want:
         parts = want.split(":")
         pick = [s for s in sites if s["hetid"] == parts[0]
@@ -681,7 +681,7 @@ def verify_numbering(plip, site, tab, offset, match, by_no):
         msg += f"\n      --offset {best} ile {best_ok}/{len(check)} eslesiyor; bununla tekrar calistir."
     else:
         msg += ("\n      Tek bir kaydirma da uymuyor (en iyisi " + (f"--offset {best}: {best_ok}/{len(check)}" if best is not None else "yok")
-                + "). PLIP'i --kare-yaz ile yazilan PDB uzerinde calistir ya da --numbering ile ayni sistemin PDB'sini ver.")
+                + "). PLIP'i --write-frame ile yazilan PDB uzerinde calistir ya da --numbering ile ayni sistemin PDB'sini ver.")
     die(msg)
 
 
@@ -760,7 +760,7 @@ def compare_with_plip(plip, occ, tab, match, threshold, primary, chem, baseline,
         ri = match(r.no, r.name, r.chain)
         if ri is None:
             row["durum"] = "ESLESMEDI"
-            row["not"] = "MD'de bu numarada bu adla kalinti yok; numaralandirmayi kontrol et"
+            row["not"] = "MD'de bu numarada bu adla kalinti yok; numaralandirmayi check et"
             out.append(row)
             continue
         row["MD_kalinti"] = tab.loc[ri, "label"]
@@ -851,8 +851,8 @@ def plot_barcode(df, times_ns, occ, tab, out, primary, min_occ=10.0):
     for y in range(1, len(rows)):
         ax.axhline(y, color="white", lw=0.5)
     fig.tight_layout()
-    fig.savefig(f"{out}_etkilesim.pdf")
-    fig.savefig(f"{out}_etkilesim.png", dpi=300)
+    fig.savefig(f"{out}_interactions.pdf")
+    fig.savefig(f"{out}_interactions.png", dpi=300)
     plt.close(fig)
 
 
@@ -860,7 +860,7 @@ def write_plip_pdb(u, a, lig, prot_all, tab):
     """Verilen zamana en yakin kareyi PLIP'in dogru okuyacagi bicimde yazar."""
     n = len(u.trajectory)
     t0, dt = u.trajectory[0].time, (u.trajectory.dt if n > 1 else 1.0)
-    i = int(np.clip(round((a.kare_yaz * 1000.0 - t0) / dt), 0, n - 1))
+    i = int(np.clip(round((a.write_frame * 1000.0 - t0) / dt), 0, n - 1))
     ts = u.trajectory[i]
     sel = prot_all | lig
     dropped = len(u.atoms) - len(sel)
@@ -894,7 +894,7 @@ def write_plip_pdb(u, a, lig, prot_all, tab):
     else:
         new.add_TopologyAttr("record_types", np.array(rec_res, dtype=object)[per_atom])
     new.dimensions = ts.dimensions
-    path = f"{a.out}_kare.pdb"
+    path = f"{a.out}_frame.pdb"
     import warnings
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -910,7 +910,7 @@ def write_plip_pdb(u, a, lig, prot_all, tab):
 
 
 def write_log(a, path, extra):
-    lines = ["etkilesim_doluluk.py surum 2", f"komut: {' '.join(sys.argv)}",
+    lines = ["interaction_occupancy.py surum 2", f"command: {' '.join(sys.argv)}",
              f"ProLIF {plf.__version__}, MDAnalysis {mda.__version__}, RDKit {Chem.rdBase.rdkitVersion}", ""]
     lines += LOG + [""]
     for crit in ("plip", "prolif"):
@@ -946,7 +946,7 @@ def main():
     prot_all, lig = select_groups(u, a)
     tab = build_residue_table(u, pdb_no, ref_chains, prot_all)
 
-    if a.kare_yaz is not None:
+    if a.write_frame is not None:
         write_plip_pdb(u, a, lig, prot_all, tab)
         return
 
@@ -972,7 +972,7 @@ def main():
     ts = pd.DataFrame({f"{tab.loc[r, 'label']}|{t}|{c}": df[(r, t, c)].to_numpy() for r, t, c in df.columns})
     ts.insert(0, "zaman_ns", times_ns)
     ts.insert(0, "kare", idx)
-    ts.to_csv(f"{a.out}_zaman_serisi.csv", index=False)
+    ts.to_csv(f"{a.out}_time_series.csv", index=False)
 
     occ["PLIP_te_var"] = ""
     if a.plip:
@@ -991,7 +991,7 @@ def main():
             warn("--plip-pdb verilmedi: PLIP'in analiz ettigi yapida ProLIF'in ayni baglari gorup gormedigi sinanmadi. "
                  "'kayboluyor' sonuclarinin bir kismi iki aracin tanim farkindan kaynaklaniyor olabilir.")
         cmp_df, keys = compare_with_plip(plip, occ, tab, match, a.threshold, primary, chem, baseline, u, prot)
-        cmp_df.to_csv(f"{a.out}_plip_karsilastirma.csv", index=False, float_format="%.1f")
+        cmp_df.to_csv(f"{a.out}_plip_comparison.csv", index=False, float_format="%.1f")
         occ["PLIP_te_var"] = ["evet" if (r, t) in keys else "hayir" for r, t in zip(occ["resindex"], occ["etkilesim"])]
         show = cmp_df.drop(columns=["not", "PLIP_temas_sayisi"])
         print("\nPLIP etkilesimlerinin MD'deki durumu:")
@@ -1011,14 +1011,14 @@ def main():
         counts = cmp_df["durum"].value_counts()
         extra.append("PLIP karsilastirma ozeti: " + ", ".join(f"{k}: {v}" for k, v in counts.items()))
 
-    occ.drop(columns=["resindex"]).to_csv(f"{a.out}_doluluk.csv", index=False, float_format="%.1f")
+    occ.drop(columns=["resindex"]).to_csv(f"{a.out}_occupancy.csv", index=False, float_format="%.1f")
     print("\nEn sik etkilesimler:")
     print(occ.head(15)[["kalinti", "etkilesim"] + [c for c in occ.columns if c.startswith("doluluk_")]
                        + ["ilk_yari_%", "ikinci_yari_%"]].to_string(index=False, float_format=lambda x: f"{x:.1f}"))
     plot_barcode(df, times_ns, occ, tab, a.out, primary)
     write_log(a, f"{a.out}_log.txt", extra)
-    print(f"\nYazildi: {a.out}_doluluk.csv, {a.out}_zaman_serisi.csv, {a.out}_etkilesim.pdf/.png, {a.out}_log.txt"
-          + (f", {a.out}_plip_karsilastirma.csv" if a.plip else ""))
+    print(f"\nYazildi: {a.out}_occupancy.csv, {a.out}_time_series.csv, {a.out}_interactions.pdf/.png, {a.out}_log.txt"
+          + (f", {a.out}_plip_comparison.csv" if a.plip else ""))
     if WARNINGS:
         print(f"\n{len(WARNINGS)} UYARI var; sonuclari kullanmadan once {a.out}_log.txt dosyasindaki listeyi oku.")
     else:

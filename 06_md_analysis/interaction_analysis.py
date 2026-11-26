@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-etkilesim_analizi.py  surum 4.3
+interaction_analysis.py  surum 4.3
 
 Docked pozdaki protein-ligand etkilesimlerinin MD boyunca korunmasini olcer, kalinti
 numaralarini referans kristal yapinin numaralandirmasina (or. N2) cevirir ve makaleye
 uygun bir etkilesim sekli cizer.
 
 Uc betigin birlesimidir:
-    etkilesim_doluluk_docked.py (surum 3)   ->  "md" komutu
-    numara_koprusu.py (surum 1 ve 2)        ->  "ref" komutu ve md komutundaki --ref secenekleri
+    interaction_occupancy_docked.py (surum 3)   ->  "md" komutu
+    residue_number_bridge.py (surum 1 ve 2)        ->  "ref" komutu ve md komutundaki --ref secenekleri
 
 ==========================================================================================
 KULLANIM
@@ -20,24 +20,24 @@ KULLANIM
     conda activate prolif
 
 2) HER SEY TEK KOMUTLA: MD analizi + referans numaralari + makale sekli
-    python3 etkilesim_analizi.py md -s prot_lig.pdb -f fit.xtc -l LIG \
-        --docked docked_kompleks.pdb --begin 20 --step 10 \
-        --ref 3TI4.pdb --ref-ad N2 --kisa \
-        --kontrol R118 E119 D151 R152 R224 E276 R292 R371 Y406 \
+    python3 interaction_analysis.py md -s prot_lig.pdb -f fit.xtc -l LIG \
+        --docked docked_complex.pdb --begin 20 --step 10 \
+        --ref 3TI4.pdb --ref-name N2 --short \
+        --check R118 E119 D151 R152 R224 E276 R292 R371 Y406 \
         -o kompleks1
 
-    --ref verilmezse her sey MD numaralariyla yazilir (eski etkilesim_doluluk_docked.py gibi).
+    --ref verilmezse her sey MD numaralariyla yazilir (eski interaction_occupancy_docked.py gibi).
     Komut adi yazilmazsa "md" varsayilir; eski komutlarin aynen calisir.
 
 3) YALNIZCA SEKLI / NUMARALARI YENIDEN URET (MD'yi tekrar hesaplamadan, saniyeler surer)
     Sekil ayarlarini (genislik, renk, siralama ...) degistirmek icin MD'yi yeniden calistirma:
-    python3 etkilesim_analizi.py ref --md prot_lig.pdb --ref 3TI4.pdb --ref-ad N2 \
-        --tablo kompleks1_doluluk.csv kompleks1_docked_karsilastirma.csv \
-        --zaman-serisi kompleks1_zaman_serisi.csv --sekil --kisa -o kompleks1_v2
+    python3 interaction_analysis.py ref --md prot_lig.pdb --ref 3TI4.pdb --ref-name N2 \
+        --table kompleks1_occupancy.csv kompleks1_docked_comparison.csv \
+        --time-series kompleks1_time_series.csv --figure --short -o kompleks1_v2
 
     Ayrintili secenek listesi:
-        python3 etkilesim_analizi.py md -h
-        python3 etkilesim_analizi.py ref -h
+        python3 interaction_analysis.py md -h
+        python3 interaction_analysis.py ref -h
 
 ------------------------------------------------------------------------------------------
 GIRDILERI HAZIRLAMA (md komutu)
@@ -59,44 +59,44 @@ GIRDILERI HAZIRLAMA (md komutu)
 --begin   denge sonrasi baslangic (ns), RMSD platosundan. (Kalan kare / --step) >= 100 olmali.
 --ref     RCSB'den indirilen HAM kristal PDB (curl -O https://files.rcsb.org/download/3TI4.pdb).
       Kendi hazirladigin/yeniden numaralandirdigin dosyayi verme.
---kontrol referans numaralandirmasinda bekledigin aktif bolge kalintilari (tek harf + numara).
+--check referans numaralandirmasinda bekledigin aktif bolge kalintilari (tek harf + numara).
       Ekranda hepsinin yaninda OK yazmali; "!!" varsa hizalama kaymis demektir.
 
 ------------------------------------------------------------------------------------------
 CIKTILAR (-o on ekiyle)
 ------------------------------------------------------------------------------------------
 md komutu:
-    *_doluluk.csv               gorulen tum etkilesimler: docked var/yok, iki olcut icin MD dolulugu
+    *_occupancy.csv               gorulen tum etkilesimler: docked var/yok, iki olcut icin MD dolulugu
                                 (--ref ile: kalinti_ref, <ad>_no, <ad>_kalinti sutunlari eklenir)
-    *_docked_karsilastirma.csv  docked pozdaki her etkilesimin MD'deki durumu + MD'de yeni olusanlar
-    *_zaman_serisi.csv          kare kare var/yok tablosu (basliklar MD numarasiyla), korunma orani, Tanimoto
-    *_etkilesim.pdf/.svg/.png/.tiff   makale sekli (solda docked, ortada zaman, sagda doluluk)
-    *_numara_koprusu.csv        (--ref ile) her MD kalintisinin referanstaki karsiligi
-    *_docked_md_topoloji.pdb    ProLIF'in degerlendirdigi docked poz; PyMOL'de docked dosyanin ustune koy
+    *_docked_comparison.csv  docked pozdaki her etkilesimin MD'deki durumu + MD'de yeni olusanlar
+    *_time_series.csv          kare kare var/yok tablosu (basliklar MD numarasiyla), korunma orani, Tanimoto
+    *_interactions.pdf/.svg/.png/.tiff   makale sekli (solda docked, ortada zaman, sagda doluluk)
+    *_residue_bridge.csv        (--ref ile) her MD kalintisinin referanstaki karsiligi
+    *_docked_md_topology.pdb    ProLIF'in degerlendirdigi docked poz; PyMOL'de docked dosyanin ustune koy
     *_log.txt                   parametreler, olcutler, esleme ozeti, numara koprusu, TUM UYARILAR
 ref komutu:
-    *_numara_koprusu.csv, *_<tablo>_ref.csv, *_<zaman_serisi>_ref.csv, (--sekil ile) *_etkilesim.*
+    *_residue_bridge.csv, *_<table>_ref.csv, *_<time_series>_ref.csv, (--figure ile) *_etkilesim.*
 
 ------------------------------------------------------------------------------------------
 CALISTIRDIKTAN SONRA KONTROL ET
 ------------------------------------------------------------------------------------------
     1. *_log.txt icindeki UYARILAR listesi
     2. log'daki ligand SMILES'i ve net yuk dogru mu
-    3. *_docked_md_topoloji.pdb docked dosyayla ust uste geliyor mu
-    4. --kontrol listesinin tumu OK mi; referans ozdesligi yuksek mi (ayni protein icin ~%95+)
+    3. *_docked_md_topology.pdb docked dosyayla ust uste geliyor mu
+    4. --check listesinin tumu OK mi; referans ozdesligi yuksek mi (ayni protein icin ~%95+)
 
 ------------------------------------------------------------------------------------------
 SEKIL AYARLARI (iki komutta da)
 ------------------------------------------------------------------------------------------
-    --kisa                  R292 (varsayilan ARG292)
-    --etiket ref_md         R292 (R212): referans + MD numarasi
-    --sekil-genislik 8.5    tek sutun (varsayilan 17 cm = cift sutun)
-    --sekil-sira kalinti    satirlari kalinti numarasina gore sirala (varsayilan doluluk)
-    --sekil-renk siyah      siyah-beyaz
-    --sekil-punto 8         yazi boyutu (varsayilan 7 pt, Arial)
-    --sekil-min-doluluk 5   sekle girecek en dusuk MD dolulugu (docked'dakiler her zaman girer)
-    --sekil-doluluk-yok     sagdaki doluluk panelini cizme
-    --sekil-ham-ad          ProLIF adlarini koru (HBAcceptor, Anionic ...)
+    --short                  R292 (varsayilan ARG292)
+    --label ref_md         R292 (R212): referans + MD numarasi
+    --figure-width 8.5    tek sutun (varsayilan 17 cm = cift sutun)
+    --figure-order kalinti    satirlari kalinti numarasina gore sirala (varsayilan doluluk)
+    --figure-colour siyah      siyah-beyaz
+    --figure-fontsize 8         yazi boyutu (varsayilan 7 pt, Arial)
+    --figure-min-occupancy 5   sekle girecek en dusuk MD dolulugu (docked'dakiler her zaman girer)
+    --figure-no-occupancy     sagdaki doluluk panelini cizme
+    --figure-raw-name          ProLIF adlarini koru (HBAcceptor, Anionic ...)
 
 ------------------------------------------------------------------------------------------
 NUMARALANDIRMA HAKKINDA
@@ -153,7 +153,7 @@ except ImportError as _e:   # pragma: no cover
 
 
 # ======================================================================================
-# BOLUM 1: MD ETKILESIM ANALIZI (eski etkilesim_doluluk_docked.py surum 3)
+# BOLUM 1: MD ETKILESIM ANALIZI (eski interaction_occupancy_docked.py surum 3)
 # ======================================================================================
 
 # --------------------------------------------------------------------------------------
@@ -520,7 +520,7 @@ def ensure_bonds(u, prot_all, lig):
 def pocket_selection(u, prot_all, lig, cutoff):
     prot = u.select_atoms(f"protein and byres around {cutoff} group ligand", ligand=lig)
     if len(prot) == 0:
-        die("ligandin cevresinde protein atomu yok. PBC duzeltmesini kontrol et (ligand baska bir kutu goruntusunde olabilir).")
+        die("ligandin cevresinde protein atomu yok. PBC duzeltmesini check et (ligand baska bir kutu goruntusunde olabilir).")
     other = u.select_atoms("(around 5.0 group ligand) and not protein and not group ligand", ligand=lig)
     if len(other):
         cnt = collections.Counter(other.residues.resnames)
@@ -613,7 +613,7 @@ def chemistry_check(u, lig, prot, tab):
              + "\n    ".join(diag[1:]))
     n_q = sum(1 for at in lm.GetAtoms() if at.GetFormalCharge())
     if n_q > 4:
-        warn(f"ligandda {n_q} atom yuklu cikti; bag/element bilgisi bozuk olabilir. SMILES'i kontrol et.")
+        warn(f"ligandda {n_q} atom yuklu cikti; bag/element bilgisi bozuk olabilir. SMILES'i check et.")
     smiles = Chem.MolToSmiles(Chem.RemoveHs(lm))
     lig_formal = sum(at.GetFormalCharge() for at in lm.GetAtoms())
     n_arom = sum(1 for ring in lm.GetRingInfo().AtomRings() if all(lm.GetAtomWithIdx(i).GetIsAromatic() for i in ring))
@@ -1159,7 +1159,7 @@ def prepare_docked(u, a, prot_all, lig, tab, chem, crit_list, idx):
     # Yonu dosyada tanimli olmayan (yeniden kurulan) serbest donen polar hidrojenler: her yakin akseptor icin
     # o akseptore en uygun rotamer ayrica denenir; herhangi birinde gorulen etkilesim 'docked'da var' sayilir.
     variants, scanned = [], []
-    if out["rot_groups"] and not a.oh_sabit:
+    if out["rot_groups"] and not a.oh_fixed:
         lm = chem["lm"]
         acc_lig = np.array([int(lig.indices[lm.GetAtomWithIdx(m[0]).GetIntProp("_MDAnalysis_index")])
                             for m in lm.GetSubstructMatches(_I.HBAcceptor().lig_pattern)], dtype=int)
@@ -1219,7 +1219,7 @@ def prepare_docked(u, a, prot_all, lig, tab, chem, crit_list, idx):
         info("  yalnizca rotamer taramasiyla gorulen docked etkilesimler: " + ", ".join(added))
 
     place(variants[0] if variants else xyz)
-    path = f"{a.out}_docked_md_topoloji.pdb"
+    path = f"{a.out}_docked_md_topology.pdb"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         (prot_d | lig).write(path)
@@ -1247,7 +1247,7 @@ def run_fingerprint(traj, lig, prot, crit_list, jobs, label2res, n_expected):
     fp.run(traj, lig, prot, n_jobs=jobs, progress=False)
     df = fp.to_dataframe()
     if df.empty:
-        die("MD'de hic etkilesim bulunamadi. Ligand secimini ve PBC duzeltmesini kontrol et.")
+        die("MD'de hic etkilesim bulunamadi. Ligand secimini ve PBC duzeltmesini check et.")
     if len(df) != n_expected:
         die(f"{n_expected} kare istendi, {len(df)} kare islendi. --jobs 1 ile tekrar dene.")
     df = df.T.groupby(level=["protein", "interaction"]).any().T.astype(bool)
@@ -1338,7 +1338,7 @@ def docked_similarity(df, dock, primary):
 
 
 # --------------------------------------------------------------------------------------
-# PLIP (istege bagli capraz kontrol)
+# PLIP (istege bagli capraz check)
 # --------------------------------------------------------------------------------------
 def read_plip(xml_path, want, lig_names):
     root = ET.parse(xml_path).getroot()
@@ -1429,7 +1429,7 @@ def plip_keys(plip, dock, tab):
 
 
 # ======================================================================================
-# BOLUM 2: NUMARA KOPRUSU VE MAKALE SEKLI (eski numara_koprusu.py surum 1-2)
+# BOLUM 2: NUMARA KOPRUSU VE MAKALE SEKLI (eski residue_number_bridge.py surum 1-2)
 # ======================================================================================
 
 # -----------------------------------------------------------------------------
@@ -1778,7 +1778,7 @@ def rewrite_timeseries(path, lab, out):
 
 
 # ProLIF tip adlari -> makale dili
-TIP_AD = {
+TYPE_NAME = {
     "Anionic": "Salt bridge", "Cationic": "Salt bridge",
     "HBAcceptor": "H-bond", "HBDonor": "H-bond",
     "Hydrophobic": "Hydrophobic", "VdWContact": "vdW contact",
@@ -1788,11 +1788,11 @@ TIP_AD = {
     "MetalAcceptor": "Metal", "MetalDonor": "Metal", "WaterBridge": "Water bridge",
 }
 # ayni kalintida iki H-bag yonu varsa ayirt etmek icin
-TIP_YON = {"HBAcceptor": " (ligand acc.)", "HBDonor": " (ligand don.)",
+TYPE_DIR = {"HBAcceptor": " (ligand acc.)", "HBDonor": " (ligand don.)",
            "Anionic": " (ligand −)", "Cationic": " (ligand +)",
            "XBAcceptor": " (ligand acc.)", "XBDonor": " (ligand don.)"}
 # renk koru dostu (Okabe-Ito) renkler
-TIP_RENK = {
+TYPE_COLOUR = {
     "Salt bridge": "#D55E00", "H-bond": "#0072B2", "Hydrophobic": "#E69F00",
     "vdW contact": "#999999", "π-stacking": "#009E73", "π-stacking (F2F)": "#009E73",
     "π-stacking (E2F)": "#009E73", "π–cation": "#CC79A7", "cation–π": "#CC79A7",
@@ -1813,7 +1813,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
         from matplotlib.colors import to_rgb
         from matplotlib.patches import Patch, Rectangle
     except ImportError as e:
-        print("sekil atlandi: %s (matplotlib/numpy gerekli)" % e)
+        print("figure atlandi: %s (matplotlib/numpy gerekli)" % e)
         return
 
     with open(ts_path, newline="", encoding="utf-8-sig") as fh:
@@ -1821,12 +1821,12 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
     with open(occ_path, newline="", encoding="utf-8-sig") as fh:
         occ = list(csv.DictReader(fh))
     if not ts or not occ:
-        print("sekil atlandi: bos tablo")
+        print("figure atlandi: bos table")
         return
 
     pcol, dcol = "doluluk_%s_%%" % primary, "docked_%s" % primary
     if pcol not in occ[0]:
-        print("sekil atlandi: '%s' sutunu doluluk tablosunda yok" % pcol)
+        print("figure atlandi: '%s' sutunu doluluk tablosunda yok" % pcol)
         return
     has_docked = dcol in occ[0]
 
@@ -1876,20 +1876,20 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
         dock.append(r.get(dcol, "bilinmiyor") if has_docked else None)
 
     # gorunen tip adi; ayni kalintida ayni ada dusen iki tip varsa yon ekle
-    disp = [t if raw_names else TIP_AD.get(t, t) for t in tips]
+    disp = [t if raw_names else TYPE_NAME.get(t, t) for t in tips]
     seen = {}
     for i, (rl, d) in enumerate(zip(res_lbl, disp)):
         seen.setdefault((rl, d), []).append(i)
     for idx in seen.values():
         if len(idx) > 1:
             for i in idx:
-                disp[i] += TIP_YON.get(tips[i], "")
-    base_disp = [TIP_AD.get(t, t) for t in tips]
+                disp[i] += TYPE_DIR.get(tips[i], "")
+    base_disp = [TYPE_NAME.get(t, t) for t in tips]
 
     def colour(i):
         if color_mode == "siyah":
             return (0.0, 0.0, 0.0)
-        return to_rgb(TIP_RENK.get(base_disp[i], "#444444"))
+        return to_rgb(TYPE_COLOUR.get(base_disp[i], "#444444"))
 
     nr = len(vecs)
     nt = len(times)
@@ -1981,7 +1981,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
         for d in base_disp:
             if d not in used:
                 used.append(d)
-        handles = [Patch(facecolor=TIP_RENK.get(d, "#444444"), label=d) for d in used]
+        handles = [Patch(facecolor=TYPE_COLOUR.get(d, "#444444"), label=d) for d in used]
         fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.0),
                   ncol=len(handles), frameon=False, handlelength=1.0, handleheight=0.8,
                   columnspacing=1.2, borderaxespad=0.2)
@@ -2001,7 +2001,7 @@ def plot_barcode(ts_path, occ_path, lab, out, primary, min_occ,
 
 
 def enrich_table(path, bridges, names, out, lab=None, dst=None):
-    """Tabloya referans numarasi sutunlari ekler. dst verilmezse <out>_<tablo>_ref.csv yazar."""
+    """Tabloya referans numarasi sutunlari ekler. dst verilmezse <out>_<table>_ref.csv yazar."""
     with open(path, newline="", encoding="utf-8-sig") as fh:
         rows = list(csv.DictReader(fh))
     if not rows:
@@ -2042,7 +2042,7 @@ def enrich_table(path, bridges, names, out, lab=None, dst=None):
 # BOLUM 3: GUNLUK DOSYASI
 # ======================================================================================
 def write_log(a, path, crits, primary, extra, dock):
-    lines = ["etkilesim_analizi.py surum 4.3", f"komut: {' '.join(sys.argv)}",
+    lines = ["interaction_analysis.py surum 4.3", f"command: {' '.join(sys.argv)}",
              f"ProLIF {plf.__version__}, MDAnalysis {mda.__version__}, RDKit {Chem.rdBase.rdkitVersion}", ""]
     lines += LOG + [""]
     for crit in crits:
@@ -2066,8 +2066,8 @@ def write_log(a, path, crits, primary, extra, dock):
                 "    (amid N-H, halka N-H/C-H ...) agir atomlarla belirlenir; analiz araligina yayilmis referans karelerin",
                 "    ortalamasi kullanildigi icin tek bir karenin isil sapmasini tasimaz.",
             ]
-            if a.oh_sabit:
-                lines += ["  - --oh-sabit: serbest donen -OH/-SH/-NH3+/-NH2 hidrojenlerinin yonu ilk analiz karesinden alindi.",
+            if a.oh_fixed:
+                lines += ["  - --oh-fixed: serbest donen -OH/-SH/-NH3+/-NH2 hidrojenlerinin yonu ilk analiz karesinden alindi.",
                           "    Bu yon docked pozla ilgisizdir; bu gruplarin docked H-baglari eksik cikabilir."]
             else:
                 lines += [
@@ -2097,14 +2097,14 @@ def write_log(a, path, crits, primary, extra, dock):
 # NUMARA KOPRUSU: cekirdek adimlar (md ve ref komutlari ortak kullanir)
 # ======================================================================================
 def ref_names(a):
-    names = a.ref_ad or [os.path.splitext(os.path.basename(x))[0] for x in a.ref]
+    names = a.ref_name or [os.path.splitext(os.path.basename(x))[0] for x in a.ref]
     if len(names) != len(a.ref):
-        sys.exit("HATA: --ref-ad sayisi --ref sayisiyla ayni olmali.")
+        sys.exit("HATA: --ref-name sayisi --ref sayisiyla ayni olmali.")
     if len(set(names)) != len(names):
-        sys.exit("HATA: --ref-ad adlari birbirinden farkli olmali.")
-    refch = a.ref_zincir or [None] * len(a.ref)
+        sys.exit("HATA: --ref-name adlari birbirinden farkli olmali.")
+    refch = a.ref_chain or [None] * len(a.ref)
     if len(refch) != len(a.ref):
-        sys.exit("HATA: --ref-zincir sayisi --ref sayisiyla ayni olmali.")
+        sys.exit("HATA: --ref-chain sayisi --ref sayisiyla ayni olmali.")
     return names, refch
 
 
@@ -2120,12 +2120,12 @@ def pick_md_chain(md_chains, forced, src_name, say=print):
     say("MD : %s  ->  %d kalinti, numara araligi %d-%d, zincir '%s'"
         % (src_name, len(md_res), md_res[0].num, md_res[-1].num, md_res[0].chain))
     if len(md_chains) > 1:
-        say("     (uyari: %d zincir var, '%s' kullanildi; --md-zincir ile degistir)"
+        say("     (uyari: %d zincir var, '%s' kullanildi; --md-chain ile degistir)"
             % (len(md_chains), md_res[0].chain))
     return md_res
 
 
-def build_bridges(md_res, ref_paths, names, refch, min_ozdeslik, say=print, md_chain=None):
+def build_bridges(md_res, ref_paths, names, refch, min_identity, say=print, md_chain=None):
     """Her referans icin {md_no: (ref_no, ref_adi, ayni_aa_mi)} sozlugu kurar."""
     bridges, report = {}, []
     for path, nm, fch in zip(ref_paths, names, refch):
@@ -2148,7 +2148,7 @@ def build_bridges(md_res, ref_paths, names, refch, min_ozdeslik, say=print, md_c
         say("REF: %-10s %s  zincir '%s'  %d/%d eslesme, ozdeslik %%%.1f"
             % (nm, os.path.basename(path), ch, npair, len(ref_res), pct))
         say("     kayma dagilimi: %s" % (shift_txt or "-"))
-        if pct < min_ozdeslik:
+        if pct < min_identity:
             say("     !! UYARI: ozdeslik dusuk, bu hizalamaya guvenme. Yapisal hizalama kullan.")
         if len(shifts) > 1:
             say("     not: kayma sabit degil -> sabit bir offset ile donusturmek YANLIS olurdu.")
@@ -2172,11 +2172,11 @@ def write_bridge_table(md_res, bridges, names, path, say=print):
     say("yazildi: %s" % path)
 
 
-def run_kontrol(md_res, bridges, names, kontrol, kontrol_ref, say=print):
+def run_check(md_res, bridges, names, check, check_ref, say=print):
     """Referans numaralandirmasinda beklenen kalintilarin MD'deki karsiligini denetler. Sorunlu satir sayisini dondurur."""
-    knm = kontrol_ref or names[0]
+    knm = check_ref or names[0]
     if knm not in bridges:
-        sys.exit("HATA: --kontrol-ref '%s' referanslar arasinda yok." % knm)
+        sys.exit("HATA: --check-ref '%s' referanslar arasinda yok." % knm)
     rev = {}
     for mnum, (rnum, rname, same) in bridges[knm].items():
         rev[rnum] = (mnum, rname, same)
@@ -2184,7 +2184,7 @@ def run_kontrol(md_res, bridges, names, kontrol, kontrol_ref, say=print):
     say("")
     say("AKTIF BOLGE KONTROL LISTESI (%s numaralandirmasi)" % knm)
     bad = 0
-    for tok in kontrol:
+    for tok in check:
         mt = re.match(r"^([A-Za-z])(\d+[A-Za-z]?)$", tok.strip())
         if not mt:
             say("  %-7s  ? bicim taninmadi (ornek: R118)" % tok)
@@ -2210,59 +2210,59 @@ def run_kontrol(md_res, bridges, names, kontrol, kontrol_ref, say=print):
             extra += "  [MD'de %s -> mutasyon mu?]" % mres.name
         say("  %s%-7s -> MD %s%d%s" % (flag, tok, mres.name, mres.num, extra))
     if bad:
-        say("  %d satirda sorun var. Hizalamayi ya da --kontrol listesini gozden gecir." % bad)
+        say("  %d satirda sorun var. Hizalamayi ya da --check listesini gozden gecir." % bad)
     else:
         say("  hepsi tutuyor; hizalama aktif bolgede guvenilir.")
     return bad
 
 
 def figure_kwargs(a):
-    return dict(width_cm=a.sekil_genislik, color_mode=a.sekil_renk, order=a.sekil_sira,
-                dpi=a.sekil_dpi, font=a.sekil_yazi, fontsize=a.sekil_punto,
-                show_occ=not a.sekil_doluluk_yok, raw_names=a.sekil_ham_ad)
+    return dict(width_cm=a.figure_width, color_mode=a.figure_colour, order=a.figure_order,
+                dpi=a.figure_dpi, font=a.figure_font, fontsize=a.figure_fontsize,
+                show_occ=not a.figure_no_occupancy, raw_names=a.figure_raw_name)
 
 
 # ======================================================================================
-# KOMUT: ref  (mevcut tablolardan numara koprusu + sekil)
+# KOMUT: ref  (mevcut tablolardan numara koprusu + figure)
 # ======================================================================================
 def cmd_ref(a):
     names, refch = ref_names(a)
     md_chains = read_pdb_chains(a.md)
-    md_res = pick_md_chain(md_chains, a.md_zincir, os.path.basename(a.md))
+    md_res = pick_md_chain(md_chains, a.md_chain, os.path.basename(a.md))
     one = md_res[0].chain if len(md_chains) > 1 else None
-    bridges, _ = build_bridges(md_res, a.ref, names, refch, a.min_ozdeslik, md_chain=one)
+    bridges, _ = build_bridges(md_res, a.ref, names, refch, a.min_identity, md_chain=one)
     print("")
-    write_bridge_table(md_res, bridges, names, "%s_numara_koprusu.csv" % a.out)
-    if a.kontrol:
-        run_kontrol(md_res, bridges, names, a.kontrol, a.kontrol_ref)
+    write_bridge_table(md_res, bridges, names, "%s_residue_bridge.csv" % a.out)
+    if a.check:
+        run_check(md_res, bridges, names, a.check, a.check_ref)
 
-    anm = a.ana_ref or names[0]
+    anm = a.main_ref or names[0]
     if anm not in bridges:
-        sys.exit("HATA: --ana-ref '%s' referanslar arasinda yok." % anm)
-    lab = make_labeler(bridges[anm], a.etiket, a.kisa)
-    if len(names) > 1 or a.etiket != "ref" or a.kisa:
+        sys.exit("HATA: --main-ref '%s' referanslar arasinda yok." % anm)
+    lab = make_labeler(bridges[anm], a.label, a.short)
+    if len(names) > 1 or a.label != "ref" or a.short:
         print("\netiketler '%s' referansina gore, bicim '%s'%s"
-              % (anm, a.etiket, ", tek harfli" if a.kisa else ""))
+              % (anm, a.label, ", tek harfli" if a.short else ""))
 
-    for t in a.tablo:
+    for t in a.table:
         enrich_table(t, bridges, names, a.out, lab)
-    for t in a.zaman_serisi:
+    for t in a.time_series:
         rewrite_timeseries(t, lab, a.out)
 
-    if a.sekil:
-        if not a.zaman_serisi:
-            print("sekil atlandi: --zaman-serisi verilmedi")
-        elif not a.tablo:
-            print("sekil atlandi: doluluk tablosu (--tablo) verilmedi")
+    if a.figure:
+        if not a.time_series:
+            print("figure atlandi: --time-series verilmedi")
+        elif not a.table:
+            print("figure atlandi: doluluk tablosu (--table) verilmedi")
         else:
-            src = next((t for t in a.tablo if "doluluk" in os.path.basename(t).lower()), a.tablo[0])
-            # sekil MD numarali ORIJINAL tablolardan cizilir; etiketler lab ile ceviriliyor
-            plot_barcode(a.zaman_serisi[0], src, lab, a.out, a.sekil_primary, a.sekil_min_doluluk,
+            src = next((t for t in a.table if "doluluk" in os.path.basename(t).lower()), a.table[0])
+            # figure MD numarali ORIJINAL tablolardan cizilir; etiketler lab ile ceviriliyor
+            plot_barcode(a.time_series[0], src, lab, a.out, a.figure_primary, a.figure_min_occupancy,
                          **figure_kwargs(a))
 
 
 # ======================================================================================
-# KOMUT: md  (tam MD analizi; --ref verilirse numara koprusu ve ref etiketli sekil)
+# KOMUT: md  (tam MD analizi; --ref verilirse numara koprusu ve ref etiketli figure)
 # ======================================================================================
 def md_chains_from_tab(tab):
     """MD kalinti tablosundan (tablolardaki numaralarla) zincir -> [Res]."""
@@ -2276,29 +2276,29 @@ def md_chains_from_tab(tab):
 def md_bridge_step(a, tab, out_files):
     """--ref verildiyse kopru kurar, tablolara ref sutunlarini ekler, etiketleyiciyi dondurur."""
     if not a.ref:
-        return make_labeler({}, "ref", a.kisa)
+        return make_labeler({}, "ref", a.short)
     names, refch = ref_names(a)
     info("")
     info("NUMARA KOPRUSU")
     md_chains = md_chains_from_tab(tab)
-    md_res = pick_md_chain(md_chains, a.md_zincir, "MD topolojisi", say=info)
+    md_res = pick_md_chain(md_chains, a.md_chain, "MD topolojisi", say=info)
     one = md_res[0].chain if len(md_chains) > 1 else None
-    bridges, report = build_bridges(md_res, a.ref, names, refch, a.min_ozdeslik, say=info, md_chain=one)
+    bridges, report = build_bridges(md_res, a.ref, names, refch, a.min_identity, say=info, md_chain=one)
     for nm, pct, _ in report:
-        if pct < a.min_ozdeslik:
+        if pct < a.min_identity:
             warn("referans '%s' ile dizi ozdesligi dusuk (%%%.0f); numara cevirisi guvenilmez." % (nm, pct))
-    write_bridge_table(md_res, bridges, names, "%s_numara_koprusu.csv" % a.out, say=info)
-    if a.kontrol:
-        bad = run_kontrol(md_res, bridges, names, a.kontrol, a.kontrol_ref, say=info)
+    write_bridge_table(md_res, bridges, names, "%s_residue_bridge.csv" % a.out, say=info)
+    if a.check:
+        bad = run_check(md_res, bridges, names, a.check, a.check_ref, say=info)
         if bad:
-            warn("--kontrol listesinde %d kalinti tutmadi; referans numaralari aktif bolgede kaymis olabilir. "
-                 "%s_numara_koprusu.csv dosyasini incele." % (bad, a.out))
-    anm = a.ana_ref or names[0]
+            warn("--check listesinde %d kalinti tutmadi; referans numaralari aktif bolgede kaymis olabilir. "
+                 "%s_residue_bridge.csv dosyasini incele." % (bad, a.out))
+    anm = a.main_ref or names[0]
     if anm not in bridges:
-        sys.exit("HATA: --ana-ref '%s' referanslar arasinda yok." % anm)
+        sys.exit("HATA: --main-ref '%s' referanslar arasinda yok." % anm)
     info("Etiketler '%s' numaralandirmasina gore yazildi (bicim '%s'%s)."
-         % (anm, a.etiket, ", tek harfli" if a.kisa else ""))
-    lab = make_labeler(bridges[anm], a.etiket, a.kisa)
+         % (anm, a.label, ", tek harfli" if a.short else ""))
+    lab = make_labeler(bridges[anm], a.label, a.short)
     for path in out_files:
         if os.path.isfile(path):
             enrich_table(path, bridges, names, a.out, lab, dst=path)
@@ -2406,7 +2406,7 @@ def cmd_md(a):
         show_cols = (["kalinti", "etkilesim"] + [f"docked_{c}" for c in crits]
                      + (["PLIP_raporunda"] if "PLIP_raporunda" in occ.columns else [])
                      + [f"doluluk_{c}_%" for c in crits] + ["ilk_yari_%", "ikinci_yari_%", "durum"])
-        cmp_df[show_cols + ["not"]].to_csv(f"{a.out}_docked_karsilastirma.csv", index=False, float_format="%.1f")
+        cmp_df[show_cols + ["not"]].to_csv(f"{a.out}_docked_comparison.csv", index=False, float_format="%.1f")
 
         print(f"\nDocked pozdaki etkilesimlerin MD'deki durumu (birincil olcut: {primary}):")
         print(cmp_df[cmp_df[dcol] == "evet"][show_cols].to_string(index=False, float_format=lambda x: f"{x:.1f}"))
@@ -2445,19 +2445,19 @@ def cmd_md(a):
         print(occ.head(15)[["kalinti", "etkilesim"] + [f"doluluk_{c}_%" for c in crits]
                            + ["ilk_yari_%", "ikinci_yari_%"]].to_string(index=False, float_format=lambda x: f"{x:.1f}"))
 
-    ts.to_csv(f"{a.out}_zaman_serisi.csv", index=False)
-    occ.drop(columns=["resindex"]).to_csv(f"{a.out}_doluluk.csv", index=False, float_format="%.1f")
+    ts.to_csv(f"{a.out}_time_series.csv", index=False)
+    occ.drop(columns=["resindex"]).to_csv(f"{a.out}_occupancy.csv", index=False, float_format="%.1f")
 
-    out_files = [f"{a.out}_doluluk.csv"] + ([f"{a.out}_docked_karsilastirma.csv"] if dock is not None else [])
+    out_files = [f"{a.out}_occupancy.csv"] + ([f"{a.out}_docked_comparison.csv"] if dock is not None else [])
     lab = md_bridge_step(a, tab, out_files)
     print("")
-    plot_barcode(f"{a.out}_zaman_serisi.csv", f"{a.out}_doluluk.csv", lab, a.out, primary,
-                 a.sekil_min_doluluk, **figure_kwargs(a))
+    plot_barcode(f"{a.out}_time_series.csv", f"{a.out}_occupancy.csv", lab, a.out, primary,
+                 a.figure_min_occupancy, **figure_kwargs(a))
     write_log(a, f"{a.out}_log.txt", crits, primary, extra, dock)
-    print(f"\nYazildi: {a.out}_doluluk.csv, {a.out}_zaman_serisi.csv, {a.out}_etkilesim.pdf/.svg/.png/.tiff, "
+    print(f"\nYazildi: {a.out}_occupancy.csv, {a.out}_time_series.csv, {a.out}_interactions.pdf/.svg/.png/.tiff, "
           f"{a.out}_log.txt"
-          + (f", {a.out}_docked_karsilastirma.csv, {dock['pdb']}" if dock is not None else "")
-          + (f", {a.out}_numara_koprusu.csv" if a.ref else ""))
+          + (f", {a.out}_docked_comparison.csv, {dock['pdb']}" if dock is not None else "")
+          + (f", {a.out}_residue_bridge.csv" if a.ref else ""))
     if WARNINGS:
         print(f"\n{len(WARNINGS)} UYARI var; sonuclari kullanmadan once {a.out}_log.txt dosyasindaki listeyi oku.")
     else:
@@ -2469,24 +2469,24 @@ def cmd_md(a):
 # ======================================================================================
 def _fig_parent():
     p = argparse.ArgumentParser(add_help=False)
-    g = p.add_argument_group("sekil ve etiketler")
-    g.add_argument("--etiket", choices=["ref", "ref_md", "md_ref"], default="ref",
-                   help="etiket bicimi: ref=ARG292, ref_md=ARG292 (ARG212), md_ref=ARG212 (ARG292). "
+    g = p.add_argument_group("figure ve etiketler")
+    g.add_argument("--label", choices=["ref", "ref_md", "md_ref"], default="ref",
+                   help="label bicimi: ref=ARG292, ref_md=ARG292 (ARG212), md_ref=ARG212 (ARG292). "
                         "--ref yoksa her zaman MD numarasi")
-    g.add_argument("--kisa", action="store_true", help="tek harfli gosterim (ARG292 yerine R292)")
-    g.add_argument("--sekil-min-doluluk", type=float, default=10.0,
+    g.add_argument("--short", action="store_true", help="tek harfli gosterim (ARG292 yerine R292)")
+    g.add_argument("--figure-min-occupancy", type=float, default=10.0,
                    help="sekle alinacak en dusuk doluluk %% (docked'da olanlar her halukarda girer; varsayilan 10)")
-    g.add_argument("--sekil-genislik", type=float, default=17.0,
-                   help="sekil genisligi cm (tek sutun ~8.5, cift sutun ~17; varsayilan 17)")
-    g.add_argument("--sekil-renk", choices=["tip", "siyah"], default="tip",
+    g.add_argument("--figure-width", type=float, default=17.0,
+                   help="figure genisligi cm (tek sutun ~8.5, cift sutun ~17; varsayilan 17)")
+    g.add_argument("--figure-colour", choices=["tip", "siyah"], default="tip",
                    help="tip=etkilesim tipine gore renkli (varsayilan), siyah=siyah-beyaz")
-    g.add_argument("--sekil-sira", choices=["doluluk", "kalinti"], default="doluluk",
+    g.add_argument("--figure-order", choices=["doluluk", "kalinti"], default="doluluk",
                    help="satir sirasi: doluluga gore (varsayilan) ya da kalinti numarasina gore")
-    g.add_argument("--sekil-dpi", type=int, default=600, help="PNG/TIFF cozunurlugu (varsayilan 600)")
-    g.add_argument("--sekil-yazi", default="Arial", help="yazi tipi (varsayilan Arial)")
-    g.add_argument("--sekil-punto", type=float, default=7.0, help="yazi boyutu pt (varsayilan 7)")
-    g.add_argument("--sekil-doluluk-yok", action="store_true", help="sagdaki doluluk cubugunu cizme")
-    g.add_argument("--sekil-ham-ad", action="store_true",
+    g.add_argument("--figure-dpi", type=int, default=600, help="PNG/TIFF cozunurlugu (varsayilan 600)")
+    g.add_argument("--figure-font", default="Arial", help="yazi tipi (varsayilan Arial)")
+    g.add_argument("--figure-fontsize", type=float, default=7.0, help="yazi boyutu pt (varsayilan 7)")
+    g.add_argument("--figure-no-occupancy", action="store_true", help="sagdaki doluluk cubugunu cizme")
+    g.add_argument("--figure-raw-name", action="store_true",
                    help="ProLIF tip adlarini oldugu gibi yaz (HBAcceptor, Anionic ...)")
     return p
 
@@ -2497,25 +2497,25 @@ def _ref_parent(required):
     g.add_argument("--ref", nargs="+", required=required, default=[] if not required else None,
                    help="referans kristal PDB(ler), RCSB'den indirilen ham dosya" +
                         ("" if required else " (verilmezse MD numaralari kullanilir)"))
-    g.add_argument("--ref-ad", nargs="+", default=None,
-                   help="her referans icin kisa ad, or. N2 (varsayilan: dosya adi)")
-    g.add_argument("--ref-zincir", nargs="+", default=None,
+    g.add_argument("--ref-name", nargs="+", default=None,
+                   help="her referans icin short ad, or. N2 (varsayilan: dosya adi)")
+    g.add_argument("--ref-chain", nargs="+", default=None,
                    help="her referans icin zincir (varsayilan: en iyi hizalanan)")
-    g.add_argument("--md-zincir", default=None, help="MD'de kullanilacak protein zinciri (varsayilan: en uzun)")
-    g.add_argument("--kontrol", nargs="*", default=[],
+    g.add_argument("--md-chain", default=None, help="MD'de kullanilacak protein zinciri (varsayilan: en uzun)")
+    g.add_argument("--check", nargs="*", default=[],
                    help="referans numaralandirmasinda beklenen kalintilar, or. R118 D151 R292 R371 Y406")
-    g.add_argument("--kontrol-ref", default=None, help="--kontrol hangi referansa gore (varsayilan: ilk)")
-    g.add_argument("--ana-ref", default=None,
+    g.add_argument("--check-ref", default=None, help="--check hangi referansa gore (varsayilan: ilk)")
+    g.add_argument("--main-ref", default=None,
                    help="etiketler ve 'kalinti_ref' sutunu icin referans (varsayilan: ilk)")
-    g.add_argument("--min-ozdeslik", type=float, default=25.0,
+    g.add_argument("--min-identity", type=float, default=25.0,
                    help="bu yuzdenin altinda hizalama guvenilmez sayilir (varsayilan 25)")
     return p
 
 
 def build_parser():
-    top = argparse.ArgumentParser(prog="etkilesim_analizi.py", description=__doc__,
+    top = argparse.ArgumentParser(prog="interaction_analysis.py", description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = top.add_subparsers(dest="komut", metavar="{md,ref}")
+    sub = top.add_subparsers(dest="command", metavar="{md,ref}")
 
     m = sub.add_parser("md", parents=[_ref_parent(False), _fig_parent()],
                        help="MD analizi (+ istege bagli referans numaralari ve makale sekli)",
@@ -2534,7 +2534,7 @@ def build_parser():
                    help="docked kompleks (protein + ligand): PLIP'e verilen PDB ya da MD'nin baslangic yapisi")
     g.add_argument("--docked-ligand-sel", default=None,
                    help="docked dosyada ligand secimi (or. 'resname UNL'); verilmezse otomatik bulunur")
-    g.add_argument("--oh-sabit", action="store_true",
+    g.add_argument("--oh-fixed", action="store_true",
                    help="docked pozda serbest donen -OH/-SH/-NH3+ hidrojenleri icin rotamer taramasi yapma (onerilmez)")
     g.add_argument("--plip", default=None, help="(istege bagli) --docked dosyasi icin PLIP report.xml")
     g.add_argument("--plip-hetid", default=None, help="PLIP raporundaki baglanma bolgesi: HETID veya HETID:ZINCIR:NUMARA")
@@ -2547,22 +2547,22 @@ def build_parser():
     g.add_argument("--criteria", choices=["both", "plip", "prolif"], default="both",
                    help="hangi olcut seti hesaplansin (varsayilan: ikisi de)")
     g.add_argument("--primary", choices=["prolif", "plip"], default="prolif",
-                   help="'durum' sutunu ve sekil icin birincil olcut (varsayilan: prolif)")
+                   help="'durum' sutunu ve figure icin birincil olcut (varsayilan: prolif)")
     g.add_argument("--jobs", type=int, default=None, help="islemci sayisi (varsayilan: otomatik)")
     m.add_argument("-o", "--out", default="etkilesim", help="cikti on eki")
 
     r = sub.add_parser("ref", parents=[_ref_parent(True), _fig_parent()],
-                       help="mevcut tablolardan numara koprusu ve sekil (MD'yi yeniden hesaplamaz)",
+                       help="mevcut tablolardan numara koprusu ve figure (MD'yi yeniden hesaplamaz)",
                        description="md komutunun yazdigi tablolari referans numaralandirmasina cevirir ve "
                                    "sekli yeniden cizer. Yalnizca Python + matplotlib gerekir.")
     g = r.add_argument_group("girdiler")
     g.add_argument("--md", required=True,
                    help="MD sisteminin PDB'si; numaralari tablolardakiyle AYNI olmali (md komutuna -s ile verdigin PDB)")
-    g.add_argument("--tablo", nargs="*", default=[],
-                   help="ref numarasi eklenecek CSV tablolari (*_doluluk.csv, *_docked_karsilastirma.csv)")
-    g.add_argument("--zaman-serisi", nargs="*", default=[], help="*_zaman_serisi.csv (sekil icin gerekli)")
-    g.add_argument("--sekil", action="store_true", help="sekli ciz (--zaman-serisi ve doluluk tablosu gerekir)")
-    g.add_argument("--sekil-primary", choices=["prolif", "plip"], default="prolif",
+    g.add_argument("--table", nargs="*", default=[],
+                   help="ref numarasi eklenecek CSV tablolari (*_occupancy.csv, *_docked_comparison.csv)")
+    g.add_argument("--time-series", nargs="*", default=[], help="*_time_series.csv (figure icin gerekli)")
+    g.add_argument("--figure", action="store_true", help="sekli ciz (--time-series ve doluluk tablosu gerekir)")
+    g.add_argument("--figure-primary", choices=["prolif", "plip"], default="prolif",
                    help="sekilde kullanilacak olcut seti (varsayilan: prolif)")
     r.add_argument("-o", "--out", default="kopru", help="cikti on eki")
     return top
@@ -2574,11 +2574,11 @@ def main(argv=None):
     if not argv:
         parser.print_help()
         sys.exit(0)
-    # komut adi yazilmadiysa eski etkilesim_doluluk_docked.py kullanimi: md
+    # command adi yazilmadiysa eski interaction_occupancy_docked.py kullanimi: md
     if argv[0] not in ("md", "ref", "-h", "--help"):
         argv = ["md"] + argv
     a = parser.parse_args(argv)
-    if a.komut == "ref":
+    if a.command == "ref":
         cmd_ref(a)
     else:
         cmd_md(a)
