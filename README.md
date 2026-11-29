@@ -30,8 +30,12 @@ problems cannot slip through unnoticed.
 ## Pipeline flow
 
 ```
-   Ligand library (SDF, Gypsum-DL output)
+   Plant species list (ethnobotanical review) + COCONUT database
                 │
+                ▼
+   [00] Filter COCONUT by species  ──►  SMILES library  ──►  Gypsum-DL
+                │                                            (3D, protonation,
+                │                                             tautomers, stereo)
                 ▼
    [01] Meeko -> PDBQT conversion  ──►  split into batches (symlinks)
                 │
@@ -79,6 +83,7 @@ Two points deliberately break the illusion of extra evidence:
 
 | Directory | What it does |
 |---|---|
+| `00_library_build/` | Builds the compound library: filters COCONUT down to a list of plant species and writes the SMILES library |
 | `01_library_prep/` | Converts the SDF library to PDBQT and splits it into docking batches |
 | `02_docking/` | Runs the Vina-GPU batches sequentially, resumably |
 | `03_pose_triage/` | Affinity ranking, top-N lists, replicate reconciliation, best-pose extraction |
@@ -89,6 +94,16 @@ Two points deliberately break the illusion of extra evidence:
 | `workflows/` | A step-by-step, copy-paste runbook for the 6G01 / 5NWE crystal complexes |
 
 ### The scripts
+
+**00 — Library build**
+
+| Script | Job |
+|---|---|
+| `filter_coconut_by_species.py` | Filters the full COCONUT export down to the compounds reported from a list of plant species, matching on genus + epithet rather than on the full cited name |
+| `extract_smiles.py` | Turns the filtered table into a `SMILES + identifier` .smi library and a traceability CSV |
+
+See `00_library_build/README.md` for the provenance of the species list and the
+known issues in it.
 
 **01 — Library preparation**
 
@@ -188,6 +203,15 @@ External tools **not** included in that environment, to be installed separately:
 Every script prints its own usage with `-h`. A typical run:
 
 ```bash
+# [00] build the compound library (see 00_library_build/README.md)
+python 00_library_build/filter_coconut_by_species.py \
+    --coconut coconut_csv-07-2026.csv \
+    --species 00_library_build/data/anatolian_medicinal_plants.csv \
+    --out anatolian_compounds.csv
+python 00_library_build/extract_smiles.py --in anatolian_compounds.csv \
+    --prefix anatolian_library --deduplicate
+# ... then 3D conformers and protonation states with Gypsum-DL ...
+
 # [01] library -> PDBQT -> batches
 python 01_library_prep/batch_sdf_to_pdbqt.py          # settings in the CONFIG block at the top
 python 01_library_prep/split_into_batches.py ligands/ batches/ --batch-size 8000
@@ -252,6 +276,7 @@ the top of these files:
 
 | File | What to change |
 |---|---|
+| `00_library_build/data/anatolian_medicinal_plants.csv` | the species list itself — replace it with your own organisms, keeping the `genus` / `species_epithet` columns |
 | `01_library_prep/batch_sdf_to_pdbqt.py` | `INPUT_SDF`, `OUTPUT_DIR`, `N_WORKERS` |
 | `02_docking/*.sh` | binary path, receptor, batch/output directories, thread count |
 | `03_pose_triage/reconcile_triplicates.py` | `LIGAND_ID_COL`, `SCORE_COL`, `SCORE_THRESHOLD` |

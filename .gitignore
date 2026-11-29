@@ -52,6 +52,7 @@ plip_out/
 # Tables and figures (put anything you want to ship under examples/)
 *.csv
 !examples/*.csv
+!00_library_build/data/*.csv
 *.png
 *.pdf
 !docs/*.png
