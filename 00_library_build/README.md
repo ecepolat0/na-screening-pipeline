@@ -113,10 +113,6 @@ guard a second run would quietly double every row of the previous one.
   (145 W, 3 C, 49 CW, 27 E); this list has 218 (140 W, 3 C, 49 CW, 26 E). The
   gap is five wild and one endemic taxon, presumably lost when the table was
   transcribed from the PDF. Worth recovering from Table 3 of the paper.
-- **The compound count does not match the manuscript either.** The `.smi` here
-  holds 8,596 unique SMILES while the manuscript reports 8,245 molecules. The
-  two were probably produced from different COCONUT exports or with different
-  deduplication. Record the COCONUT version you use.
 - **Two family assignments were corrected** relative to the source table; the
   species names themselves are untouched:
   - `Scrophularia` → `Scrophulariaceae` for *Scrophularia chrysantha*
